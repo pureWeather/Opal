@@ -13,6 +13,8 @@ export function Modal({ open, title, onClose, className = '', children }: Props)
   const ref = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     const dialog = ref.current;
@@ -30,7 +32,9 @@ export function Modal({ open, title, onClose, className = '', children }: Props)
       ref={ref}
       className={`modal ${className}`}
       aria-labelledby={titleId}
-      onClose={onClose}
+      onClose={() => {
+        if (openRef.current) onClose();
+      }}
       onCancel={(e) => {
         e.preventDefault();
         onClose();

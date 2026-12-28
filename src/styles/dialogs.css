@@ -635,17 +635,63 @@ dialog:modal {
 }
 
 .upd-bar {
+  display: block;
+  width: 100%;
   height: 6px;
+  appearance: none;
+  border: 0 solid;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.08);
-  overflow: hidden;
+  overflow: clip;
+  container-type: inline-size;
+  --upd-bar-indeterminate-size: 32%;
+  --upd-bar-indeterminate-duration: 1.4s;
 }
 
-.upd-bar-fill {
-  height: 100%;
-  border-radius: inherit;
+.upd-bar::-webkit-progress-bar {
+  background: transparent;
+}
+
+.upd-bar::-webkit-progress-value {
   background: var(--text);
-  transition: width 0.24s var(--ease);
+  border-radius: 999px;
+  transition: inline-size 0.24s var(--ease);
+  animation: var(--upd-bar-animation, revert-rule);
+}
+
+.upd-bar::-moz-progress-bar {
+  background: var(--text);
+  border-radius: 999px;
+  transition: inline-size 0.24s var(--ease);
+  animation: var(--upd-bar-animation, revert-rule);
+}
+
+.upd-bar:indeterminate {
+  --upd-bar-animation: upd-bar-indeterminate var(--upd-bar-indeterminate-duration) infinite linear;
+}
+
+@keyframes upd-bar-indeterminate {
+  from,
+  to {
+    inline-size: var(--upd-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .upd-bar {
+    --upd-bar-indeterminate-duration: 8s;
+  }
+}
+
+[data-reduced-motion='true'] .upd-bar {
+  --upd-bar-indeterminate-duration: 8s;
 }
 
 .upd-acts {

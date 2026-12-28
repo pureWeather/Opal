@@ -224,7 +224,7 @@ async fn file_matches_sha256(path: &std::path::Path, expected: &str) -> bool {
         return false;
     };
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = vec![0u8; 64 * 1024];
     loop {
         match file.read(&mut buf).await {
             Ok(0) => break,
@@ -277,6 +277,7 @@ pub async fn install_update(
     } else {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(30))
             .user_agent(format!("Opal/{}", current_version()))
             .build()
             .map_err(|_| AppError::Update(DOWNLOAD_FAILED.into()))?;
@@ -290,6 +291,7 @@ pub async fn install_update(
         }
 
         let total = response.content_length();
+        let _ = app.emit("update:progress", progress(0, total, "downloading"));
         let mut hasher = Sha256::new();
         let mut downloaded: u64 = 0;
         let mut last_emit = Instant::now();
@@ -383,6 +385,11 @@ pub async fn install_update(
     }
 }
 
+#[cfg(target_os = "windows")]
+fn windows_cmd_exe() -> std::ffi::OsString {
+    std::env::var_os("ComSpec").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows\System32\cmd.exe"))
+}
+
 /// 用后台脚本等待旧进程退出后调用 NSIS 静默覆盖安装到当前目录并重启
 #[cfg(target_os = "windows")]
 #[allow(clippy::zombie_processes)] // 更新脚本需在旧进程退出后独立运行，不等待其结束
@@ -403,11 +410,11 @@ fn launch_windows_nsis_update(app: &tauri::AppHandle, package: &std::path::Path)
     let script_path = dir.join("apply-nsis-update.cmd");
     std::fs::write(
         &script_path,
-        windows_nsis_update_script(&current_exe, install_dir, package, pid),
+        windows_nsis_update_script(&current_exe, install_dir, package, &dir.join("update.log"), pid),
     )
     .map_err(|_| AppError::Update("无法写入更新脚本，请重试".into()))?;
 
-    std::process::Command::new("cmd")
+    std::process::Command::new(windows_cmd_exe())
         .arg("/C")
         .arg(&script_path)
         .creation_flags(CREATE_NO_WINDOW)
@@ -428,17 +435,21 @@ fn windows_nsis_update_script(
     target: &std::path::Path,
     install_dir: &std::path::Path,
     package: &std::path::Path,
+    log: &std::path::Path,
     pid: u32,
 ) -> String {
     let target = target.display();
     let install_dir = install_dir.display();
     let package = package.display();
+    let log = log.display();
     format!(
         "@echo off\r\n\
          chcp 65001 >nul\r\n\
          set \"TARGET={target}\"\r\n\
          set \"PKG={package}\"\r\n\
+         set \"LOG={log}\"\r\n\
          set \"TRY=0\"\r\n\
+         echo [%date% %time%] wait pid {pid} > \"%LOG%\"\r\n\
          :wait\r\n\
          tasklist /FI \"PID eq {pid}\" /NH 2>nul | find \"{pid}\" >nul\r\n\
          if errorlevel 1 goto ready\r\n\
@@ -447,8 +458,12 @@ fn windows_nsis_update_script(
          ping -n 2 127.0.0.1 >nul\r\n\
          goto wait\r\n\
          :ready\r\n\
-         start \"\" /WAIT \"%PKG%\" /S /D={install_dir}\r\n\
-         del \"%PKG%\" >nul 2>&1\r\n\
+         ping -n 2 127.0.0.1 >nul\r\n\
+         echo [%date% %time%] run nsis >> \"%LOG%\"\r\n\
+         start \"\" /WAIT \"%PKG%\" /S /UPDATE /D={install_dir}\r\n\
+         set \"EC=%errorlevel%\"\r\n\
+         echo [%date% %time%] nsis exit=%EC% >> \"%LOG%\"\r\n\
+         if \"%EC%\"==\"0\" del \"%PKG%\" >nul 2>&1\r\n\
          start \"\" \"%TARGET%\"\r\n\
          (goto) 2>nul & del \"%~f0\"\r\n"
     )
@@ -472,7 +487,7 @@ fn launch_windows_self_update(app: &tauri::AppHandle, package: &std::path::Path)
     std::fs::write(&script_path, windows_update_script(&current_exe, package, pid))
         .map_err(|_| AppError::Update("无法写入更新脚本，请重试".into()))?;
 
-    std::process::Command::new("cmd")
+    std::process::Command::new(windows_cmd_exe())
         .arg("/C")
         .arg(&script_path)
         .creation_flags(CREATE_NO_WINDOW)
@@ -511,6 +526,7 @@ fn windows_update_script(
          ping -n 2 127.0.0.1 >nul\r\n\
          goto wait\r\n\
          :ready\r\n\
+         ping -n 2 127.0.0.1 >nul\r\n\
          copy /Y \"%TARGET%\" \"%BAK%\" >nul\r\n\
          set \"TRY=0\"\r\n\
          :copy\r\n\
@@ -686,10 +702,33 @@ mod tests {
         let target = std::path::Path::new(r"C:\App\Opal.exe");
         let install_dir = std::path::Path::new(r"C:\App");
         let package = std::path::Path::new(r"C:\App\data\updates\Opal-v0.2.0-setup.exe");
-        let script = windows_nsis_update_script(target, install_dir, package, 4321);
-        assert!(script.contains(r#"/S /D=C:\App"#));
+        let log = std::path::Path::new(r"C:\App\data\updates\update.log");
+        let script = windows_nsis_update_script(target, install_dir, package, log, 4321);
+        assert!(script.contains(r#"/S /UPDATE /D=C:\App"#));
         assert!(!script.contains(r#"/D=C:\App\""#));
         assert!(script.contains("PID eq 4321"));
         assert!(script.contains(r#"start "" "%TARGET%""#));
+        assert!(script.contains("update.log"));
+    }
+
+    #[test]
+    fn update_futures_stay_small_on_stack() {
+        let sha_fut = file_matches_sha256(std::path::Path::new("x"), "");
+        assert!(std::mem::size_of_val(&sha_fut) <= 1024);
+        let chk_fut = check_update();
+        assert!(std::mem::size_of_val(&chk_fut) <= 4096);
+    }
+
+    #[tokio::test]
+    async fn file_matches_sha256_verifies_contents() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("payload.bin");
+        std::fs::write(&path, b"hello").expect("write");
+        assert!(file_matches_sha256(
+            &path,
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        )
+        .await);
+        assert!(!file_matches_sha256(&path, "00").await);
     }
 }

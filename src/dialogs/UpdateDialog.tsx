@@ -11,15 +11,25 @@ export function UpdateDialog() {
 
   if (!info) return null;
 
-  let stageText = '';
+  const indeterminate = progress?.stage === 'downloading' && progress.total === null;
+  const connecting = indeterminate && progress.downloaded === 0;
+  let stageLabel = '';
+  let detailLabel = '';
   if (installing && progress) {
-    if (progress.stage === 'downloading') {
-      const size = progress.total
+    if (connecting) {
+      stageLabel = '正在连接下载...';
+      detailLabel = '';
+    } else if (progress.stage === 'downloading') {
+      stageLabel = progress.total ? `下载中 ${progress.percent}%` : '下载中...';
+      detailLabel = progress.total
         ? `${formatMb(progress.downloaded)} / ${formatMb(progress.total)}`
         : formatMb(progress.downloaded);
-      stageText = `下载中 ${progress.percent}% · ${size}`;
+    } else if (progress.stage === 'verifying') {
+      stageLabel = '校验安装包...';
+      detailLabel = '100%';
     } else {
-      stageText = progress.stage === 'verifying' ? '校验安装包...' : '正在启动安装...';
+      stageLabel = '正在安装并重启...';
+      detailLabel = '100%';
     }
   }
 
@@ -43,12 +53,16 @@ export function UpdateDialog() {
 
       {installing && progress && (
         <div className="upd-progress">
-          <div className="upd-progress-row">
-            <span>{stageText}</span>
+          <div className="upd-progress-row" role="status" aria-live="polite">
+            <span>{stageLabel}</span>
+            {detailLabel && <span className="tnum">{detailLabel}</span>}
           </div>
-          <div className="upd-bar">
-            <div className="upd-bar-fill" style={{ width: `${progress.percent}%` }} />
-          </div>
+          <progress
+            className="upd-bar"
+            aria-label="更新进度"
+            max={100}
+            value={indeterminate ? undefined : progress.percent}
+          />
         </div>
       )}
 
