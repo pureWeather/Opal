@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Heart, ListPlus, MessageSquare, Play } from 'lucide-react';
 import { useApp } from '../state/store';
+import { formatCount } from '../utils/format';
+import { fetchFirstCommentPage, getCachedCommentCount } from './CommentsDrawer';
 import { Cover } from './Cover';
 
 export function TrackContextMenu() {
@@ -8,6 +10,30 @@ export function TrackContextMenu() {
   const menu = app.trackMenu;
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [commentCount, setCommentCount] = useState<number | null>(null);
+
+  const trackPlatform = menu?.track.platform;
+  const trackRawId = menu?.track.rawId;
+
+  useEffect(() => {
+    if (!trackPlatform || !trackRawId) {
+      setCommentCount(null);
+      return;
+    }
+    const cached = getCachedCommentCount(trackPlatform, trackRawId);
+    setCommentCount(cached);
+    if (cached !== null) return;
+    let alive = true;
+    fetchFirstCommentPage(trackPlatform, trackRawId, 'hot', false).then(
+      (entry) => {
+        if (alive) setCommentCount(entry.total);
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [trackPlatform, trackRawId]);
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -18,7 +44,7 @@ export function TrackContextMenu() {
     const x = Math.max(pad, Math.min(menu.x, window.innerWidth - w - pad));
     const y = Math.max(pad, Math.min(menu.y, window.innerHeight - h - pad));
     setPos({ x, y });
-  }, [menu]);
+  }, [menu, commentCount]);
 
   const closeTrackMenu = app.closeTrackMenu;
 
@@ -110,7 +136,12 @@ export function TrackContextMenu() {
         onClick={() => app.openComments(track)}
       >
         <MessageSquare size={15} />
-        <span>查看评论</span>
+        <span>
+          查看评论
+          {commentCount !== null && (
+            <span className="track-ctx-count tnum">({formatCount(commentCount)})</span>
+          )}
+        </span>
       </button>
       <button
         type="button"

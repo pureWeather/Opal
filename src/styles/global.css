@@ -918,10 +918,11 @@ body::-webkit-scrollbar {
 .track-ctx-menu {
   position: fixed;
   z-index: 320;
-  width: 188px;
+  min-width: 196px;
+  max-width: 248px;
   padding: 6px;
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.97);
   color: var(--text);
   transform-origin: top left;
   animation: track-ctx-in 0.18s var(--ease) both;
@@ -968,7 +969,15 @@ body::-webkit-scrollbar {
   font-weight: 500;
   color: var(--text);
   text-align: left;
+  white-space: nowrap;
   transition: background 0.14s var(--ease), transform 0.12s var(--ease);
+}
+
+.track-ctx-count {
+  margin-left: 2px;
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--text-3);
 }
 
 .track-ctx-item svg {
@@ -1017,8 +1026,9 @@ body::-webkit-scrollbar {
   flex-direction: column;
   color: var(--text);
   overflow: hidden;
-  background: rgba(250, 251, 253, 0.92);
-  box-shadow: 0 24px 64px -12px rgba(15, 23, 42, 0.2), 0 4px 16px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: 0 24px 64px -12px rgba(15, 23, 42, 0.2), 0 4px 16px rgba(15, 23, 42, 0.07);
 }
 
 .cmt-handle {

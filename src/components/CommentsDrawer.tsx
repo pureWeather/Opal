@@ -47,6 +47,47 @@ const EMPTY_FLOOR: FloorEntry = {
 
 const commentCache = new Map<string, CommentListEntry>();
 const floorCache = new Map<string, FloorEntry>();
+const inFlightFirst = new Map<string, Promise<CommentListEntry>>();
+
+export function getCachedCommentCount(platform: Track['platform'], rawId: string): number | null {
+  const hot = commentCache.get(`${platform}:${rawId}:hot`);
+  if (hot) return hot.total;
+  const latest = commentCache.get(`${platform}:${rawId}:latest`);
+  return latest ? latest.total : null;
+}
+
+export function fetchFirstCommentPage(
+  platform: Track['platform'],
+  rawId: string,
+  sort: CommentSort = 'hot',
+  force = false,
+): Promise<CommentListEntry> {
+  const key = `${platform}:${rawId}:${sort}`;
+  if (!force) {
+    const hit = readCommentCache(key);
+    if (hit) return Promise.resolve(hit);
+    const pending = inFlightFirst.get(key);
+    if (pending) return pending;
+  }
+  const req = api
+    .getComments(platform, rawId, sort, 1, 20, null)
+    .then((res) => {
+      const entry: CommentListEntry = {
+        total: res.total,
+        hasMore: res.hasMore,
+        nextCursor: res.nextCursor,
+        page: 1,
+        items: mergeItems([], res.items ?? []),
+      };
+      writeCommentCache(key, entry);
+      return entry;
+    })
+    .finally(() => {
+      if (inFlightFirst.get(key) === req) inFlightFirst.delete(key);
+    });
+  inFlightFirst.set(key, req);
+  return req;
+}
 
 function readCommentCache(key: string): CommentListEntry | undefined {
   const hit = commentCache.get(key);
@@ -167,17 +208,9 @@ export function CommentsDrawer() {
 
       listRef.current = null;
       setView({ key, data: null, loading: true, error: false });
-      api.getComments(platform, rawId, sort, 1, 20, null).then(
-        (res) => {
+      fetchFirstCommentPage(platform, rawId, sort, force).then(
+        (entry) => {
           if (seq !== reqSeqRef.current) return;
-          const entry: CommentListEntry = {
-            total: res.total,
-            hasMore: res.hasMore,
-            nextCursor: res.nextCursor,
-            page: 1,
-            items: mergeItems([], res.items ?? []),
-          };
-          writeCommentCache(key, entry);
           listRef.current = entry;
           setView({ key, data: entry, loading: false, error: false });
         },
@@ -381,7 +414,7 @@ export function CommentsDrawer() {
       <div className="cmt-backdrop" onClick={closeComments} aria-hidden="true" />
       <aside
         ref={drawerRef}
-        className={`cmt-drawer glass${dragging ? ' dragging' : ''}`}
+        className={`cmt-drawer${dragging ? ' dragging' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label="歌曲评论"
