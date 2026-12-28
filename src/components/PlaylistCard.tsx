@@ -1,9 +1,17 @@
 import { Play } from 'lucide-react';
 import type { Playlist } from '../types/music';
-import { Cover } from './Cover';
+import { Cover, PlatformDot } from './Cover';
 import { formatCount } from '../utils/format';
 
-export function PlaylistCard({ playlist, onOpen }: { playlist: Playlist; onOpen: (p: Playlist) => void }) {
+export function PlaylistCard({
+  playlist,
+  onOpen,
+  showMeta = false,
+}: {
+  playlist: Playlist;
+  onOpen: (p: Playlist) => void;
+  showMeta?: boolean;
+}) {
   return (
     <button type="button" className="pl-card" onClick={() => onOpen(playlist)}>
       <div className="pl-cover">
@@ -19,6 +27,12 @@ export function PlaylistCard({ playlist, onOpen }: { playlist: Playlist; onOpen:
         </span>
       </div>
       <span className="pl-name clamp2">{playlist.name}</span>
+      {showMeta && (
+        <span className="pl-meta tnum">
+          <PlatformDot platform={playlist.platform} size={5} />
+          {playlist.trackCount} 首
+        </span>
+      )}
     </button>
   );
 }

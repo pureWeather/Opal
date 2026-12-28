@@ -336,6 +336,26 @@
   transform: scale(0.95);
 }
 
+.m-hero.is-clickable {
+  cursor: pointer;
+  transition: transform 0.18s var(--ease-spring);
+}
+
+.m-hero.is-clickable:active {
+  transform: scale(0.99);
+}
+
+.m-hero-arrow {
+  flex: none;
+  opacity: 0.72;
+  transition: transform 0.24s var(--ease-spring), opacity 0.2s var(--ease);
+}
+
+.m-hero.is-clickable:active .m-hero-arrow {
+  transform: translateX(2px);
+  opacity: 1;
+}
+
 .m-hero-art {
   position: relative;
   z-index: 1;
@@ -1303,6 +1323,52 @@
   .pl-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px 12px;
+  }
+
+  .daily-hero {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    padding: 18px;
+    margin-bottom: 16px;
+  }
+
+  .daily-hero-art {
+    width: 104px;
+    height: 104px;
+  }
+
+  .daily-cover.c1 {
+    left: 14px;
+    width: 90px;
+    height: 90px;
+    border-radius: 14px;
+  }
+
+  .daily-cover.c2 {
+    width: 68px;
+    height: 68px;
+    border-radius: 12px;
+  }
+
+  .daily-hero-title {
+    font-size: 21px;
+  }
+
+  .daily-play,
+  .daily-shuffle {
+    height: 34px;
+    padding: 0 16px;
+    font-size: 12.5px;
+  }
+
+  .my-pl-tools .seg {
+    width: 150px;
+  }
+
+  .my-like-banner {
+    height: 62px;
+    margin-bottom: 16px;
   }
 }
 

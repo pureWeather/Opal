@@ -56,7 +56,7 @@ export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: s
     return (
       <div className="page">
         <div className="page-head">
-          <BackButton />
+          <BackButton always />
         </div>
         <PlaylistSkeleton />
       </div>
@@ -67,7 +67,7 @@ export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: s
     return (
       <div className="page">
         <div className="page-head">
-          <BackButton />
+          <BackButton always />
         </div>
         <EmptyState text="歌单加载失败" />
       </div>
@@ -79,7 +79,7 @@ export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: s
   return (
     <div className="page playlist-page">
       <div className="page-head">
-        <BackButton />
+        <BackButton always />
       </div>
 
       <div key={cacheKey} className="stage-enter">

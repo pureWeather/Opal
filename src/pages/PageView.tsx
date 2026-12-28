@@ -6,6 +6,8 @@ import { RecentPage } from './RecentPage';
 import { CachePage } from './CachePage';
 import { PlaylistPage } from './PlaylistPage';
 import { MyPage } from './MyPage';
+import { DailyPage } from './DailyPage';
+import { MyPlaylistsPage } from './MyPlaylistsPage';
 
 export function PageView() {
   const { page } = useApp();
@@ -18,10 +20,14 @@ export function PageView() {
       return <SearchPage />;
     case 'charts':
       return <ChartsPage />;
+    case 'playlists':
+      return <MyPlaylistsPage />;
     case 'recent':
       return <RecentPage />;
     case 'cache':
       return <CachePage />;
+    case 'daily':
+      return <DailyPage />;
     case 'playlist':
       return page.platform && page.rawId ? (
         <PlaylistPage platform={page.platform} rawId={page.rawId} />

@@ -498,6 +498,15 @@ body::-webkit-scrollbar {
   color: var(--text);
 }
 
+.pl-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: -4px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
 .pl-card:hover .pl-cover,
 .pl-card:focus-visible .pl-cover {
   transform: translate3d(0, -3px, 0);
@@ -809,13 +818,28 @@ body::-webkit-scrollbar {
   .queue-row,
   .listen-item,
   .listen-like,
-  .seg-thumb {
+  .seg-thumb,
+  .back-btn,
+  .back-btn svg,
+  .hero.is-clickable,
+  .hero-arrow,
+  .m-hero.is-clickable,
+  .m-hero-arrow,
+  .daily-play,
+  .daily-shuffle,
+  .my-like-play {
     animation: none;
     transition: none;
   }
   .pl-card:hover .pl-cover,
   .pl-card:focus-visible .pl-cover,
   .pl-card:active .pl-cover {
+    transform: none;
+  }
+  .hero.is-clickable:hover .hero-arrow,
+  .m-hero.is-clickable:active .m-hero-arrow,
+  .daily-play:hover,
+  .daily-shuffle:active {
     transform: none;
   }
 }
@@ -841,12 +865,28 @@ body::-webkit-scrollbar {
 [data-reduced-motion='true'] .queue-row,
 [data-reduced-motion='true'] .listen-item,
 [data-reduced-motion='true'] .listen-like,
-[data-reduced-motion='true'] .seg-thumb {
+[data-reduced-motion='true'] .seg-thumb,
+[data-reduced-motion='true'] .back-btn,
+[data-reduced-motion='true'] .back-btn svg,
+[data-reduced-motion='true'] .hero.is-clickable,
+[data-reduced-motion='true'] .hero-arrow,
+[data-reduced-motion='true'] .m-hero.is-clickable,
+[data-reduced-motion='true'] .m-hero-arrow,
+[data-reduced-motion='true'] .daily-play,
+[data-reduced-motion='true'] .daily-shuffle,
+[data-reduced-motion='true'] .my-like-play {
   transition: none;
 }
 
 [data-reduced-motion='true'] .pl-card:hover .pl-cover,
 [data-reduced-motion='true'] .pl-card:focus-visible .pl-cover,
 [data-reduced-motion='true'] .pl-card:active .pl-cover {
+  transform: none;
+}
+
+[data-reduced-motion='true'] .hero.is-clickable:hover .hero-arrow,
+[data-reduced-motion='true'] .m-hero.is-clickable:active .m-hero-arrow,
+[data-reduced-motion='true'] .daily-play:hover,
+[data-reduced-motion='true'] .daily-shuffle:active {
   transform: none;
 }

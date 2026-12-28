@@ -5,7 +5,7 @@ import {
   Download,
   History,
   Home,
-  RefreshCw,
+  ListMusic,
   Search,
   Settings,
 } from 'lucide-react';
@@ -21,6 +21,7 @@ const NAV: { kind: PageKind; label: string; Icon: IconComponent }[] = [
   { kind: 'home', label: '首页', Icon: Home },
   { kind: 'search', label: '搜索', Icon: Search },
   { kind: 'charts', label: '排行榜', Icon: BarChart3 },
+  { kind: 'playlists', label: '我的歌单', Icon: ListMusic },
   { kind: 'recent', label: '最近播放', Icon: History },
   { kind: 'cache', label: '缓存管理', Icon: Download },
 ];
@@ -31,39 +32,13 @@ const FILTERS = [
   { key: 'qqmusic', label: 'QQ音乐' },
 ] as const;
 
-function LikedTileIcon() {
-  return (
-    <span className="like-tile" aria-hidden="true">
-      <svg viewBox="0 0 16 16" className="like-tile-heart">
-        <path
-          d="M8 13.45C7.82 13.45 7.64 13.38 7.5 13.26C5.15 11.2 2.25 8.82 2.25 5.85C2.25 3.92 3.74 2.55 5.52 2.55C6.58 2.55 7.45 3.06 8 3.84C8.55 3.06 9.42 2.55 10.48 2.55C12.26 2.55 13.75 3.92 13.75 5.85C13.75 8.82 10.85 11.2 8.5 13.26C8.36 13.38 8.18 13.45 8 13.45Z"
-          stroke="currentColor"
-          strokeWidth="1.55"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    </span>
-  );
-}
-
 export function Sidebar() {
   const app = useApp();
-  const [openPlaylists, setOpenPlaylists] = useState(true);
   const [openFavs, setOpenFavs] = useState(true);
 
   const account = app.accounts.find((a) => a.isLoggedIn);
   const logged = new Set(app.accounts.filter((a) => a.isLoggedIn).map((a) => a.platform));
   const favs = (app.feed?.recommendedPlaylists ?? []).slice(0, 6);
-  const likedList = [...app.liked.values()];
-
-  const playLiked = () => {
-    if (!likedList.length) {
-      app.showToast('还没有喜欢的歌曲');
-      return;
-    }
-    app.playTrack(likedList[0], likedList);
-  };
 
   return (
     <aside className="sidebar">
@@ -102,46 +77,6 @@ export function Sidebar() {
       </nav>
 
       <div className="side-scroll scroll">
-        <section className="side-group">
-          <div className="side-head">
-            <button type="button" className="side-title" onClick={() => setOpenPlaylists((v) => !v)}>
-              <span>我的歌单</span>
-              <ChevronDown size={13} className={openPlaylists ? '' : 'rot'} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn sm"
-              aria-label="刷新歌单"
-              title="刷新歌单"
-              onClick={app.refreshPlaylists}
-            >
-              <RefreshCw size={13} />
-            </button>
-          </div>
-          {openPlaylists && (
-            <>
-              <button type="button" className="side-item like-entry" onClick={playLiked}>
-                <LikedTileIcon />
-                <span className="ellipsis">我喜欢</span>
-              </button>
-              <ul className="side-list">
-                {app.playlists.map((pl) => (
-                  <li key={pl.id}>
-                    <button
-                      type="button"
-                      className="side-item"
-                      onClick={() => app.navigate({ kind: 'playlist', platform: pl.platform, rawId: pl.rawId })}
-                    >
-                      <PlatformDot platform={pl.platform} size={6} />
-                      <span className="ellipsis">{pl.name}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </section>
-
         {(favs.length > 0 || app.feedLoading) && (
           <section className="side-group">
             <div className="side-head">

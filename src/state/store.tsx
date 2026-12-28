@@ -34,7 +34,18 @@ declare global {
 }
 
 export type Filter = 'all' | Platform;
-export type PageKind = 'home' | 'search' | 'charts' | 'recent' | 'cache' | 'my' | 'playlist';
+export type PageKind =
+  | 'home'
+  | 'search'
+  | 'charts'
+  | 'playlists'
+  | 'recent'
+  | 'cache'
+  | 'my'
+  | 'playlist'
+  | 'daily';
+
+const MAX_BACK_STACK = 16;
 export type DialogName = 'account' | 'fallback' | 'settings' | 'update';
 export type PlaybackMode = 'list' | 'single' | 'shuffle';
 export type CoverStyle = 'square' | 'vinyl' | 'disc';
@@ -102,6 +113,8 @@ export interface AppStore {
 
   page: Page;
   navigate: (p: Page) => void;
+  goBack: () => void;
+  canGoBack: boolean;
 
   queue: QueueState;
   currentTrack: Track | null;
@@ -185,6 +198,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [recent, setRecent] = useState<Track[]>([]);
   const [page, setPage] = useState<Page>({ kind: 'home' });
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const historyRef = useRef<Page[]>([]);
+  const [canGoBack, setCanGoBack] = useState(false);
+
+  const goBack = useCallback(() => {
+    const prev = historyRef.current.pop();
+    setCanGoBack(historyRef.current.length > 0);
+    setPage(prev ?? { kind: 'home' });
+  }, []);
   const [queue, setQueueState] = useState<QueueState>(EMPTY_QUEUE);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [volume, setVolumeState] = useState(DEFAULT_SETTINGS.volume);
@@ -650,7 +673,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return true;
       }
       if (state.pageKind !== 'home') {
-        setPage({ kind: 'home' });
+        goBack();
         return true;
       }
       return false;
@@ -658,7 +681,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       delete window.__musicpeHandleBack;
     };
-  }, []);
+  }, [goBack]);
 
   const mediaTrack = payload?.resolvedTrack ?? currentTrack;
   const mediaStateRef = useRef({ track: null as Track | null, durationMs: 0, isPlaying: false, positionMs: 0 });
@@ -728,6 +751,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const navigate = useCallback((p: Page) => {
+    const cur = pageRef.current;
+    if (p.kind === 'daily' || p.kind === 'playlist') {
+      if (cur.kind !== p.kind || cur.platform !== p.platform || cur.rawId !== p.rawId) {
+        historyRef.current.push(cur);
+        if (historyRef.current.length > MAX_BACK_STACK) historyRef.current.shift();
+      }
+    } else {
+      historyRef.current = [];
+    }
+    setCanGoBack(historyRef.current.length > 0);
     setPage(p);
     setQueueOpen(false);
   }, []);
@@ -749,6 +782,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     reloadFromStore,
     page,
     navigate,
+    goBack,
+    canGoBack,
     queue,
     currentTrack,
     payload,

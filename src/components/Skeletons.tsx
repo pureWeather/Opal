@@ -15,6 +15,21 @@ export function HomeSkeleton() {
 
       <section className="section">
         <div className="section-head">
+          <div className="skel skel-line skel-h2 wide" />
+        </div>
+        <div className="pl-row">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className="skel-pl-card">
+              <div className="skel skel-pl-cover" />
+              <div className="skel skel-line w86" />
+              <div className="skel skel-line sm w56" />
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head">
           <div className="skel skel-line skel-h2" />
         </div>
         <div className="listen-grid">
@@ -25,21 +40,6 @@ export function HomeSkeleton() {
                 <div className="skel skel-line w68" />
                 <div className="skel skel-line sm w44" />
               </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="section">
-        <div className="section-head">
-          <div className="skel skel-line skel-h2 wide" />
-        </div>
-        <div className="pl-row">
-          {Array.from({ length: 5 }, (_, i) => (
-            <div key={i} className="skel-pl-card">
-              <div className="skel skel-pl-cover" />
-              <div className="skel skel-line w86" />
-              <div className="skel skel-line sm w56" />
             </div>
           ))}
         </div>
@@ -56,12 +56,11 @@ export function MobileHomeSkeleton() {
 
       <section className="m-section">
         <div className="skel skel-line skel-h2" />
-        <div className="m-listen-row">
+        <div className="m-pl-grid">
           {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="m-listen-card">
-              <div className="skel m-listen-cover" />
-              <div className="skel skel-line w80" />
-              <div className="skel skel-line sm w52" />
+            <div key={i} className="skel-pl-card">
+              <div className="skel skel-pl-cover" />
+              <div className="skel skel-line w84" />
             </div>
           ))}
         </div>
@@ -69,11 +68,12 @@ export function MobileHomeSkeleton() {
 
       <section className="m-section">
         <div className="skel skel-line skel-h2" />
-        <div className="m-pl-grid">
+        <div className="m-listen-row">
           {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="skel-pl-card">
-              <div className="skel skel-pl-cover" />
-              <div className="skel skel-line w84" />
+            <div key={i} className="m-listen-card">
+              <div className="skel m-listen-cover" />
+              <div className="skel skel-line w80" />
+              <div className="skel skel-line sm w52" />
             </div>
           ))}
         </div>

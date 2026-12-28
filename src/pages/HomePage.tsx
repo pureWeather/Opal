@@ -70,7 +70,19 @@ function DesktopHome() {
       ) : (
         <div key={app.filter} className="stage-enter">
           {heroTracks.length > 0 && (
-            <section className="hero" style={heroStyle}>
+            <section
+              className="hero is-clickable"
+              style={heroStyle}
+              role="button"
+              tabIndex={0}
+              onClick={() => app.navigate({ kind: 'daily' })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  app.navigate({ kind: 'daily' });
+                }
+              }}
+            >
               {heroTracks[0]?.coverUrl && (
                 <div className="hero-bg" aria-hidden="true">
                   <img src={heroTracks[0].coverUrl} alt="" className="hero-bg-img" draggable={false} />
@@ -80,9 +92,17 @@ function DesktopHome() {
                 <div className="hero-title-row">
                   <h2>{heroTitle}</h2>
                   <span className="date-pill">{formatDateLabel()}</span>
+                  <ChevronRight size={18} className="hero-arrow" />
                 </div>
                 <p className="hero-artists ellipsis">{heroArtists(heroTracks)}</p>
-                <button type="button" className="hero-play" onClick={playDaily}>
+                <button
+                  type="button"
+                  className="hero-play"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    playDaily();
+                  }}
+                >
                   <Play size={12} fill="currentColor" />
                   播放
                 </button>
@@ -95,6 +115,23 @@ function DesktopHome() {
                 </div>
               </div>
             </section>
+          )}
+
+          {playlists.length > 0 && (
+            <HorizontalShelf
+              title="今日为你推荐"
+              itemCount={playlists.length}
+              resetKey={app.filter}
+              reducedMotion={app.reducedMotion}
+            >
+              {playlists.map((pl) => (
+                <PlaylistCard
+                  key={pl.id}
+                  playlist={pl}
+                  onOpen={(p) => app.navigate({ kind: 'playlist', platform: p.platform, rawId: p.rawId })}
+                />
+              ))}
+            </HorizontalShelf>
           )}
 
           {listeners.length > 0 && (
@@ -155,23 +192,6 @@ function DesktopHome() {
                 ))}
               </div>
             </section>
-          )}
-
-          {playlists.length > 0 && (
-            <HorizontalShelf
-              title="今日为你推荐"
-              itemCount={playlists.length}
-              resetKey={app.filter}
-              reducedMotion={app.reducedMotion}
-            >
-              {playlists.map((pl) => (
-                <PlaylistCard
-                  key={pl.id}
-                  playlist={pl}
-                  onOpen={(p) => app.navigate({ kind: 'playlist', platform: p.platform, rawId: p.rawId })}
-                />
-              ))}
-            </HorizontalShelf>
           )}
         </div>
       )}

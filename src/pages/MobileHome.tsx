@@ -54,7 +54,19 @@ export function MobileHome() {
       ) : (
         <div key={app.filter} className="stage-enter">
           {heroTracks.length > 0 && (
-            <section className="m-hero" style={heroStyle}>
+            <section
+              className="m-hero is-clickable"
+              style={heroStyle}
+              role="button"
+              tabIndex={0}
+              onClick={() => app.navigate({ kind: 'daily' })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  app.navigate({ kind: 'daily' });
+                }
+              }}
+            >
               {heroTracks[0]?.coverUrl && (
                 <div className="m-hero-bg" aria-hidden="true">
                   <img src={heroTracks[0].coverUrl} alt="" className="m-hero-bg-img" draggable={false} />
@@ -64,12 +76,16 @@ export function MobileHome() {
                 <div className="m-hero-title-row">
                   <h2 className="m-hero-title">{heroTitle}</h2>
                   <span className="m-hero-date">{formatDateLabel()}</span>
+                  <ChevronRight size={16} className="m-hero-arrow" />
                 </div>
                 <p className="m-hero-sub ellipsis">{heroArtists(heroTracks)}</p>
                 <button
                   type="button"
                   className="m-hero-play"
-                  onClick={() => app.playTrack(heroTracks[0], heroTracks)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    app.playTrack(heroTracks[0], heroTracks);
+                  }}
                 >
                   <Play size={12} fill="currentColor" />
                   播放
@@ -96,6 +112,21 @@ export function MobileHome() {
             <ChevronRight size={16} className="m-chart-arrow" />
           </button>
 
+          {playlists.length > 0 && (
+            <section className="m-section">
+              <h2 className="m-h2">推荐歌单</h2>
+              <div className="m-pl-grid">
+                {playlists.map((pl) => (
+                  <PlaylistCard
+                    key={pl.id}
+                    playlist={pl}
+                    onOpen={(p) => app.navigate({ kind: 'playlist', platform: p.platform, rawId: p.rawId })}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
           {listeners.length > 0 && (
             <section className="m-section">
               <h2 className="m-h2">大家都在听</h2>
@@ -114,21 +145,6 @@ export function MobileHome() {
                       <span className="ellipsis">{artistNames(track)}</span>
                     </span>
                   </button>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {playlists.length > 0 && (
-            <section className="m-section">
-              <h2 className="m-h2">推荐歌单</h2>
-              <div className="m-pl-grid">
-                {playlists.map((pl) => (
-                  <PlaylistCard
-                    key={pl.id}
-                    playlist={pl}
-                    onOpen={(p) => app.navigate({ kind: 'playlist', platform: p.platform, rawId: p.rawId })}
-                  />
                 ))}
               </div>
             </section>
