@@ -89,7 +89,8 @@ export function QualityMenu({ value, actual, tone, reducedMotion, onSelect, butt
     };
   }, [open]);
 
-  const activeLabel = QUALITY_LABEL[actual ?? value];
+  const activeQuality = actual ?? value;
+  const activeLabel = QUALITY_LABEL[activeQuality];
 
   return (
     <div ref={wrapRef} className="qmenu-wrap">
@@ -112,7 +113,7 @@ export function QualityMenu({ value, actual, tone, reducedMotion, onSelect, butt
           aria-label="音质选择"
         >
           {ITEMS.map((item) => {
-            const selected = item.key === value;
+            const selected = item.key === activeQuality;
             return (
               <button
                 key={item.key}
@@ -121,7 +122,7 @@ export function QualityMenu({ value, actual, tone, reducedMotion, onSelect, butt
                 aria-checked={selected}
                 className={`qmenu-item${selected ? ' on' : ''}`}
                 onClick={() => {
-                  if (item.key !== value) onSelect(item.key);
+                  if (item.key !== activeQuality && item.key !== value) onSelect(item.key);
                   setOpen(false);
                 }}
               >
