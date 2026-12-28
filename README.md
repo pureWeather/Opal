@@ -14,16 +14,16 @@
 </p>
 
 <p>
-  <a href="README.md"><img src="https://img.shields.io/badge/语言-简体中文-fb7185?style=for-the-badge" alt="简体中文" /></a>
+  <a href="README.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-fb7185?style=for-the-badge" alt="简体中文" /></a>
   <a href="README_EN.md"><img src="https://img.shields.io/badge/Language-English-6366f1?style=for-the-badge" alt="English" /></a>
 </p>
 
 <p>
   <a href="https://github.com/994656130/Opal/releases/latest">
-    <img src="https://img.shields.io/github/v/release/994656130/Opal?style=flat-square&logo=github&color=fb7185&label=最新版本" alt="Latest Release" />
+    <img src="https://img.shields.io/github/v/release/994656130/Opal?style=flat-square&logo=github&color=fb7185&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="Latest Release" />
   </a>
   <a href="https://github.com/994656130/Opal/releases">
-    <img src="https://img.shields.io/github/downloads/994656130/Opal/total?style=flat-square&color=c084fc&label=总下载量" alt="Total Downloads" />
+    <img src="https://img.shields.io/github/downloads/994656130/Opal/total?style=flat-square&color=c084fc&label=%E6%80%BB%E4%B8%8B%E8%BD%BD%E9%87%8F" alt="Total Downloads" />
   </a>
   <a href="https://github.com/994656130/Opal/stargazers">
     <img src="https://img.shields.io/github/stars/994656130/Opal?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars" />
