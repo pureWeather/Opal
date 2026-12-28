@@ -169,23 +169,35 @@ pub fn playlists(values: &[Value]) -> Vec<Playlist> {
 }
 
 pub fn account(value: &Value) -> Option<AuthAccount> {
-    let profile = value.get("profile")?;
-    let uid = text(profile, "userId").or_else(|| {
-        value
-            .get("account")
-            .and_then(|account| text(account, "id"))
-    })?;
-    let is_vip = profile
-        .get("vipType")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        > 0;
+    if let Some(profile) = value.get("profile").filter(|profile| profile.is_object()) {
+        let uid = text(profile, "userId").or_else(|| {
+            value
+                .get("account")
+                .and_then(|account| text(account, "id"))
+        })?;
+        let is_vip = profile
+            .get("vipType")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            > 0;
+        return Some(AuthAccount {
+            platform: Platform::Netease,
+            uid,
+            nickname: text(profile, "nickname").unwrap_or_default(),
+            avatar_url: optional_url(profile, "avatarUrl"),
+            vip_label: is_vip.then(|| "黑胶VIP".to_owned()),
+            is_logged_in: true,
+        });
+    }
+    let uid = value
+        .get("account")
+        .and_then(|account| text(account, "id"))?;
     Some(AuthAccount {
         platform: Platform::Netease,
         uid,
-        nickname: text(profile, "nickname").unwrap_or_default(),
-        avatar_url: optional_url(profile, "avatarUrl"),
-        vip_label: is_vip.then(|| "黑胶VIP".to_owned()),
+        nickname: "网易云用户".to_owned(),
+        avatar_url: None,
+        vip_label: None,
         is_logged_in: true,
     })
 }
@@ -295,6 +307,12 @@ mod tests {
             .expect("普通账号");
         assert_eq!(plain.vip_label, None);
         assert!(account(&json!({"code": 200})).is_none());
+
+        let fallback = account(&json!({"code": 200, "account": {"id": 9988}, "profile": null}))
+            .expect("profile 缺失时回退到 account.id");
+        assert_eq!(fallback.uid, "9988");
+        assert_eq!(fallback.nickname, "网易云用户");
+        assert!(fallback.is_logged_in);
     }
 
     #[test]

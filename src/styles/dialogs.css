@@ -98,6 +98,11 @@ dialog:modal {
   flex: none;
 }
 
+.modal-seg .seg-btn {
+  height: 30px;
+  font-size: 13px;
+}
+
 /* 账号 */
 .acc-panel {
   display: flex;

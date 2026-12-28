@@ -135,42 +135,155 @@ pub(crate) fn set_cookie_pairs(headers: &reqwest::header::HeaderMap) -> Vec<(Str
     pairs
 }
 
-/// 跟随登录检查链收集 Cookie（手动处理 3xx，避免跨域丢失）。
-pub(crate) async fn follow_login_cookies(
-    start_url: &str,
-    seed_cookie: &str,
-) -> Result<String, ProviderError> {
+/// 从 URL query 中提取指定参数（忽略 `#` 片段，返回解码后的非空值）。
+pub(crate) fn extract_query_param(url: &str, key: &str) -> Option<String> {
+    let without_fragment = url.split('#').next().unwrap_or(url);
+    let (_, query) = without_fragment.split_once('?')?;
+    for segment in query.split('&') {
+        let Some((name, value)) = segment.split_once('=') else {
+            continue;
+        };
+        if name != key {
+            continue;
+        }
+        let decoded = urlencoding::decode(value).ok()?;
+        let decoded = decoded.trim();
+        if !decoded.is_empty() {
+            return Some(decoded.to_string());
+        }
+    }
+    None
+}
+
+/// 扫码确认后：登录跳转链→`oauth2.0/authorize`→`QQConnectLogin.LoginServer` 换取 Cookie。
+pub(crate) async fn exchange_qq_qr_cookies(authorize_url: &str) -> Result<String, ProviderError> {
     let plain = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| ProviderError::Network)?;
-    let mut pairs = crypto::parse_cookies(seed_cookie);
-    let mut current = start_url.to_string();
-    for _ in 0..5 {
-        let response = plain
-            .get(&current)
-            .header("User-Agent", DESKTOP_UA)
-            .header("Referer", REFERER)
-            .header("Cookie", crypto::build_cookie(&pairs))
-            .send()
-            .await
-            .map_err(|_| ProviderError::Network)?;
-        for pair in set_cookie_pairs(response.headers()) {
-            merge_pair(&mut pairs, pair);
+
+    // Step 1: 跟随 check_sig 跳转链收集 Cookie（手动处理 3xx，避免跨域丢失）
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let response = plain
+        .get(authorize_url)
+        .header("User-Agent", DESKTOP_UA)
+        .header("Referer", "https://xui.ptlogin2.qq.com/")
+        .send()
+        .await
+        .map_err(|_| ProviderError::Network)?;
+    for pair in set_cookie_pairs(response.headers()) {
+        merge_pair(&mut pairs, pair);
+    }
+    let p_skey = pairs
+        .iter()
+        .find(|(name, value)| name == "p_skey" && !value.is_empty())
+        .map(|(_, value)| value.clone())
+        .ok_or(ProviderError::Parse)?;
+
+    // Step 2: 表单 POST `oauth2.0/authorize`，从 302 location 取 `code`
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let ui = format!("{:032x}", fastrand::u128(..));
+    let fields: [(&str, String); 13] = [
+        ("response_type", "code".to_string()),
+        ("client_id", "100497308".to_string()),
+        (
+            "redirect_uri",
+            "https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https://y.qq.com/".to_string(),
+        ),
+        ("scope", "get_user_info,get_app_friends".to_string()),
+        ("state", "state".to_string()),
+        ("switch", String::new()),
+        ("from_ptlogin", "1".to_string()),
+        ("src", "1".to_string()),
+        ("update_auth", "1".to_string()),
+        ("openapi", "1010_1030".to_string()),
+        ("g_tk", crypto::g_tk(&p_skey).to_string()),
+        ("auth_time", now_ms.to_string()),
+        ("ui", ui),
+    ];
+    let payload = fields
+        .iter()
+        .map(|(name, value)| format!("{}={}", urlencoding::encode(name), urlencoding::encode(value)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let response = plain
+        .post("https://graph.qq.com/oauth2.0/authorize")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("User-Agent", DESKTOP_UA)
+        .header("Referer", "https://graph.qq.com/oauth2.0/show")
+        .header("Cookie", crypto::build_cookie(&pairs))
+        .body(payload)
+        .send()
+        .await
+        .map_err(|_| ProviderError::Network)?;
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|value| value.to_str().ok())
+        .ok_or(ProviderError::Parse)?;
+    let code = extract_query_param(location, "code").ok_or(ProviderError::Parse)?;
+
+    // Step 3: 用 code 换 music key
+    let client = Client::new();
+    let mut body = build_body(
+        "0",
+        None,
+        &[(
+            "req_0",
+            "QQConnectLogin.LoginServer",
+            "QQLogin",
+            json!({ "code": code }),
+        )],
+    );
+    body["comm"]["tmeLoginType"] = json!(2);
+    let response = post_musics(&client, "", &body).await?;
+    let data = response_data(&response, "req_0").ok_or(ProviderError::InvalidCookie)?;
+    let musickey = data
+        .get("musickey")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or(ProviderError::InvalidCookie)?;
+    let musicid = match data
+        .get("str_musicid")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => value.to_string(),
+        None => match data.get("musicid") {
+            Some(Value::String(value)) if !value.trim().is_empty() => value.trim().to_string(),
+            Some(Value::Number(number)) => number.to_string(),
+            _ => return Err(ProviderError::InvalidCookie),
+        },
+    };
+    if musicid == "0" {
+        return Err(ProviderError::InvalidCookie);
+    }
+    let _refresh_token = data
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let mut cookie_pairs: Vec<(String, String)> = vec![
+        ("uin".to_string(), musicid),
+        ("qqmusic_key".to_string(), musickey.to_string()),
+        ("qm_keyst".to_string(), musickey.to_string()),
+    ];
+    for name in ["openid", "refresh_key"] {
+        if let Some(value) = data
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            cookie_pairs.push((name.to_string(), value.to_string()));
         }
-        let location = response
-            .headers()
-            .get("location")
-            .and_then(|value| value.to_str().ok())
-            .map(|value| value.to_string());
-        let Some(location) = location else { break };
-        current = resolve_location(&current, &location);
     }
-    let merged = crypto::build_cookie(&pairs);
-    if merged.is_empty() {
-        return Err(ProviderError::Parse);
-    }
-    Ok(merged)
+    Ok(crypto::build_cookie(&cookie_pairs))
 }
 
 fn merge_pair(pairs: &mut Vec<(String, String)>, pair: (String, String)) {
@@ -181,21 +294,6 @@ fn merge_pair(pairs: &mut Vec<(String, String)>, pair: (String, String)) {
         existing.1 = pair.1;
     } else {
         pairs.push(pair);
-    }
-}
-
-fn resolve_location(base: &str, location: &str) -> String {
-    if location.starts_with("http://") || location.starts_with("https://") {
-        return location.to_string();
-    }
-    let origin = base
-        .split_once("://")
-        .and_then(|(scheme, rest)| rest.split_once('/').map(|(host, _)| format!("{scheme}://{host}")))
-        .unwrap_or_else(|| "https://ssl.ptlogin2.qq.com".to_string());
-    if location.starts_with('/') {
-        format!("{origin}{location}")
-    } else {
-        format!("{origin}/{location}")
     }
 }
 
@@ -353,15 +451,23 @@ mod tests {
     }
 
     #[test]
-    fn resolves_relative_locations() {
+    fn extracts_query_params() {
         assert_eq!(
-            resolve_location("https://ssl.ptlogin2.qq.com/ptqrlogin", "https://x.y/z"),
-            "https://x.y/z"
+            extract_query_param(
+                "https://graph.qq.com/oauth2.0/show?code=ABC%2F123&state=state",
+                "code"
+            )
+            .as_deref(),
+            Some("ABC/123")
         );
         assert_eq!(
-            resolve_location("https://ssl.ptlogin2.qq.com/ptqrlogin", "/check_sig?x=1"),
-            "https://ssl.ptlogin2.qq.com/check_sig?x=1"
+            extract_query_param("https://a.b/c?code=xyz#frag", "code").as_deref(),
+            Some("xyz")
         );
+        assert_eq!(extract_query_param("https://a.b/c?code=&state=1", "code"), None);
+        assert_eq!(extract_query_param("https://a.b/c?state=1", "code"), None);
+        assert_eq!(extract_query_param("https://a.b/c#code=xyz", "code"), None);
+        assert_eq!(extract_query_param("https://a.b/c", "code"), None);
     }
 
     #[test]

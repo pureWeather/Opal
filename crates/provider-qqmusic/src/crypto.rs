@@ -53,8 +53,7 @@ pub fn hash33(s: &str) -> u32 {
     hash & 0x7fff_ffff
 }
 
-/// QQ 音乐 web `g_tk`（基于 skey），保留供 web 端接口复用。
-#[allow(dead_code)]
+/// QQ 音乐 web `g_tk`（基于 skey）。
 pub fn g_tk(skey: &str) -> u32 {
     let mut hash: u32 = 5381;
     for byte in skey.bytes() {

@@ -23,7 +23,7 @@ use tokio::{
 const PT_APPID: &str = "716027609";
 const PT_3RD_AID: &str = "100497308";
 const PT_DAID: &str = "383";
-const PT_LOGIN_SITE: &str = "https%3A%2F%2Fy.qq.com%2F";
+const PT_LOGIN_JUMP: &str = "https%3A%2F%2Fgraph.qq.com%2Foauth2.0%2Flogin_jump";
 
 pub struct QqMusicProvider {
     client: Client,
@@ -151,13 +151,13 @@ impl MusicProvider for QqMusicProvider {
     async fn start_qr_login(&self) -> Result<QrLoginSession, ProviderError> {
         let stamp = fastrand::u32(0..1_000_000_000);
         let url = format!(
-            "https://ssl.ptlogin2.qq.com/ptqrshow?appid={PT_APPID}&e=2&l=M&s=6&d=72&v=4&t={stamp}&daid={PT_DAID}&pt_3rd_aid={PT_3RD_AID}&pt_uistyle=40"
+            "https://ssl.ptlogin2.qq.com/ptqrshow?appid={PT_APPID}&e=2&l=M&s=3&d=72&v=4&t=0.{stamp}&daid={PT_DAID}&pt_3rd_aid={PT_3RD_AID}&pt_uistyle=40"
         );
         let client = self.client().await;
         let response = client
             .get(&url)
             .header("User-Agent", rpc::DESKTOP_UA)
-            .header("Referer", rpc::REFERER)
+            .header("Referer", "https://xui.ptlogin2.qq.com/")
             .send()
             .await
             .map_err(|_| ProviderError::Network)?;
@@ -175,8 +175,12 @@ impl MusicProvider for QqMusicProvider {
             return Err(ProviderError::Parse);
         }
         let token = crypto::hash33(&qrsig);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
         let qr_url = format!(
-            "https://ssl.ptlogin2.qq.com/ptqrlogin?u1={PT_LOGIN_SITE}&ptqrtoken={token}&ptredirect=0&h=1&t=1&g=1&from_u1=1&aid={PT_APPID}&pt_3rd_aid={PT_3RD_AID}&daid={PT_DAID}&pt_uistyle=40&js_type=1&login_sig=&s_url={PT_LOGIN_SITE}"
+            "https://ssl.ptlogin2.qq.com/ptqrlogin?u1={PT_LOGIN_JUMP}&ptqrtoken={token}&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=0-0-{now_ms}&js_ver=20102616&js_type=1&pt_uistyle=40&aid={PT_APPID}&daid={PT_DAID}&pt_3rd_aid={PT_3RD_AID}&has_onekey=1"
         );
         Ok(QrLoginSession {
             platform: Platform::QqMusic,
@@ -192,8 +196,12 @@ impl MusicProvider for QqMusicProvider {
             return Err(ProviderError::Parse);
         }
         let token = crypto::hash33(&qrsig);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
         let url = format!(
-            "https://ssl.ptlogin2.qq.com/ptqrlogin?ptqrtoken={token}&ptredirect=0&h=1&t=1&g=1&from_u1=1&aid={PT_APPID}&pt_3rd_aid={PT_3RD_AID}&daid={PT_DAID}&pt_uistyle=40&js_type=1&login_sig=&u1={PT_LOGIN_SITE}&s_url={PT_LOGIN_SITE}"
+            "https://ssl.ptlogin2.qq.com/ptqrlogin?u1={PT_LOGIN_JUMP}&ptqrtoken={token}&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=0-0-{now_ms}&js_ver=20102616&js_type=1&pt_uistyle=40&aid={PT_APPID}&daid={PT_DAID}&pt_3rd_aid={PT_3RD_AID}&has_onekey=1"
         );
         let client = self.client().await;
         let response = client
@@ -216,11 +224,10 @@ impl MusicProvider for QqMusicProvider {
             "67" => Ok(QrLoginStatus::Scanned {
                 nickname: callback.nickname,
             }),
-            "65" => Ok(QrLoginStatus::Expired),
+            "65" | "68" => Ok(QrLoginStatus::Expired),
             "0" => {
                 let authorize_url = callback.url.ok_or(ProviderError::Parse)?;
-                let cookie =
-                    rpc::follow_login_cookies(&authorize_url, &format!("qrsig={qrsig}")).await?;
+                let cookie = rpc::exchange_qq_qr_cookies(&authorize_url).await?;
                 let account = self.login_with_cookie(&cookie).await?;
                 Ok(QrLoginStatus::Confirmed(account))
             }

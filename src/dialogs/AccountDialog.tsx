@@ -4,8 +4,16 @@ import * as api from '../services/tauri';
 import { useApp } from '../state/store';
 import type { AuthAccount, Platform, QrLoginSession } from '../types/music';
 import { Modal } from '../components/Modal';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { Cover, PlatformDot } from '../components/Cover';
 import { platformName } from '../utils/format';
+
+const PLATFORMS: { key: Platform; label: string }[] = [
+  { key: 'netease', label: '网易云' },
+  { key: 'qqmusic', label: 'QQ音乐' },
+];
+
+const FATAL_ERROR_HINTS = ['无效', '频繁', '读取', '暂未开放'];
 
 export function AccountDialog() {
   const app = useApp();
@@ -15,20 +23,13 @@ export function AccountDialog() {
 
   return (
     <Modal open={open} title="账号" onClose={app.closeDialog} className="modal-narrow">
-      <div className="seg modal-seg" role="tablist" aria-label="平台">
-        {(['netease', 'qqmusic'] as const).map((p) => (
-          <button
-            key={p}
-            type="button"
-            role="tab"
-            aria-selected={platform === p}
-            className={`seg-btn${platform === p ? ' on' : ''}`}
-            onClick={() => setPlatform(p)}
-          >
-            {platformName(p)}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        options={PLATFORMS}
+        value={platform}
+        onChange={setPlatform}
+        ariaLabel="平台"
+        className="modal-seg"
+      />
 
       {open &&
         (account ? (
@@ -87,12 +88,14 @@ function QrLogin({ platform }: { platform: Platform }) {
   const [session, setSession] = useState<QrLoginSession | null>(null);
   const [state, setState] = useState<'waiting' | 'scanned' | 'expired' | 'error'>('waiting');
   const [scannedName, setScannedName] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [round, setRound] = useState(0);
 
   const restart = useCallback(() => {
     setSession(null);
     setState('waiting');
     setScannedName(null);
+    setErrorMsg(null);
     setRound((r) => r + 1);
   }, []);
 
@@ -102,8 +105,11 @@ function QrLogin({ platform }: { platform: Platform }) {
       (s) => {
         if (alive) setSession(s);
       },
-      () => {
-        if (alive) setState('error');
+      (err) => {
+        if (!alive) return;
+        const msg = typeof err === 'string' ? err.trim() : '';
+        setState('error');
+        setErrorMsg(msg || null);
       },
     );
     return () => {
@@ -115,10 +121,14 @@ function QrLogin({ platform }: { platform: Platform }) {
     if (!session) return;
     let alive = true;
     let timer = 0;
+    let failCount = 0;
+    let delay = 2000;
+
     const poll = () => {
       api.pollQrLogin(platform, session.key).then(
         (res) => {
           if (!alive) return;
+          failCount = 0;
           if (res.status === 'confirmed') {
             refreshAccounts();
             showToast('登录成功');
@@ -131,14 +141,26 @@ function QrLogin({ platform }: { platform: Platform }) {
           if (res.status === 'scanned') {
             setState('scanned');
             setScannedName(res.data.nickname);
+            delay = 1200;
+          } else {
+            delay = 2000;
+          }
+          timer = window.setTimeout(poll, delay);
+        },
+        (err) => {
+          if (!alive) return;
+          failCount += 1;
+          const msg = typeof err === 'string' ? err.trim() : '';
+          if (failCount >= 3 || FATAL_ERROR_HINTS.some((k) => msg.includes(k))) {
+            setState('error');
+            setErrorMsg(msg || '扫码确认失败，请重试');
+            return;
           }
           timer = window.setTimeout(poll, 2000);
         },
-        () => {
-          if (alive) timer = window.setTimeout(poll, 2000);
-        },
       );
     };
+
     timer = window.setTimeout(poll, 2000);
     return () => {
       alive = false;
@@ -149,7 +171,7 @@ function QrLogin({ platform }: { platform: Platform }) {
   return (
     <div className="qr-panel">
       {state === 'error' ? (
-        <p className="qr-tip">二维码获取失败</p>
+        <p className="qr-tip">{errorMsg ?? '二维码获取失败'}</p>
       ) : state === 'expired' ? (
         <p className="qr-tip">二维码已过期</p>
       ) : session ? (
@@ -158,7 +180,11 @@ function QrLogin({ platform }: { platform: Platform }) {
         <div className="qr-img qr-placeholder" />
       )}
       <p className="qr-status">
-        {state === 'scanned' ? (scannedName ? `已扫描，请在手机上确认 · ${scannedName}` : '已扫描，请在手机上确认') : '扫码登录'}
+        {state === 'scanned'
+          ? scannedName
+            ? `已扫描，请在手机上确认 · ${scannedName}`
+            : '已扫描，请在手机上确认'
+          : '扫码登录'}
       </p>
       {(state === 'expired' || state === 'error') && (
         <button type="button" className="pill-btn ghost" onClick={restart}>

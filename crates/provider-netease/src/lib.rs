@@ -23,6 +23,7 @@ use tokio::{
 const BASE: &str = "https://music.163.com";
 const EAPI_ORIGIN: &str = "https://interface3.music.163.com";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const EAPI_UA: &str = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.29.205117";
 const REFERER: &str = "https://music.163.com/";
 const ORIGIN: &str = "https://music.163.com";
 const MAX_TRACKS: usize = 1000;
@@ -46,6 +47,34 @@ impl Default for NeteaseProvider {
 
 fn is_logged_in(cookie: &str) -> bool {
     crypto::cookie_value(cookie, "MUSIC_U").is_some()
+}
+
+fn eapi_header_and_cookie(cookie: &str) -> (Value, String) {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let request_id = format!("{ms}_{:04}", fastrand::u16(0..1000));
+    let mut header = json!({
+        "osver": "Microsoft-Windows-10-Professional-build-19045-64bit",
+        "os": "pc",
+        "appver": "3.1.17.204416",
+        "versioncode": "140",
+        "channel": "netease",
+        "requestId": request_id,
+    });
+    if let Value::Object(map) = &mut header {
+        for key in ["MUSIC_U", "__csrf", "NMTID"] {
+            if let Some(value) = crypto::cookie_value(cookie, key) {
+                map.insert(key.to_owned(), Value::String(value));
+            }
+        }
+    }
+    let header_cookie = crypto::merge_cookie(
+        "os=pc; appver=3.1.17.204416; osver=Microsoft-Windows-10-Professional-build-19045-64bit; channel=netease",
+        cookie,
+    );
+    (header, header_cookie)
 }
 
 fn weapi_body(payload: Value, cookie: &str) -> String {
@@ -169,14 +198,53 @@ impl NeteaseProvider {
         Ok(value)
     }
 
+    async fn post_eapi_raw(
+        &self,
+        path: &str,
+        mut payload: Value,
+        cookie: &str,
+    ) -> Result<Response, ProviderError> {
+        let (header_val, header_cookie) = eapi_header_and_cookie(cookie);
+        if let Value::Object(map) = &mut payload {
+            map.insert("e_r".to_owned(), Value::Bool(false));
+            map.insert("header".to_owned(), header_val);
+        }
+        let url = format!(
+            "{EAPI_ORIGIN}/eapi{}",
+            path.strip_prefix("/api").unwrap_or(path)
+        );
+        let body = crypto::eapi(path, &payload.to_string());
+        let response = self
+            .client()
+            .await
+            .post(&url)
+            .header(header::USER_AGENT, EAPI_UA)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, header_cookie)
+            .body(body)
+            .send()
+            .await
+            .map_err(|_| ProviderError::Network)?;
+        match response.status().as_u16() {
+            200..=299 => Ok(response),
+            429 => Err(ProviderError::RateLimited),
+            _ => Err(ProviderError::Network),
+        }
+    }
+
     async fn fetch_account(&self, cookie: &str) -> Result<AuthAccount, ProviderError> {
-        let value = self
+        if let Ok(value) = self
             .weapi_with_cookie("/weapi/nuser/account/get", json!({}), cookie)
             .await
-            .map_err(|error| match error {
-                ProviderError::NotLoggedIn => ProviderError::InvalidCookie,
-                other => other,
-            })?;
+            && let Some(account) = parse::account(&value)
+        {
+            return Ok(account);
+        }
+        let response = self
+            .post_eapi_raw("/api/nuser/account/get", json!({}), cookie)
+            .await?;
+        let value: Value = response.json().await.map_err(|_| ProviderError::Parse)?;
+        check_code(&value)?;
         parse::account(&value).ok_or(ProviderError::InvalidCookie)
     }
 
@@ -228,11 +296,7 @@ impl MusicProvider for NeteaseProvider {
 
     async fn start_qr_login(&self) -> Result<QrLoginSession, ProviderError> {
         let response = self
-            .post_form(
-                &format!("{BASE}/api/login/qrcode/unikey?type=1"),
-                String::new(),
-                "",
-            )
+            .post_eapi_raw("/api/login/qrcode/unikey", json!({ "type": 3 }), "")
             .await?;
         let value: Value = response.json().await.map_err(|_| ProviderError::Parse)?;
         check_code(&value)?;
@@ -248,11 +312,13 @@ impl MusicProvider for NeteaseProvider {
 
     async fn poll_qr_login(&self, key: &str) -> Result<QrLoginStatus, ProviderError> {
         let cookie = self.cookie();
-        let url = format!(
-            "{BASE}/api/login/qrcode/client/login?key={}&type=1",
-            urlencoding::encode(key)
-        );
-        let response = self.post_form(&url, String::new(), "").await?;
+        let response = self
+            .post_eapi_raw(
+                "/api/login/qrcode/client/login",
+                json!({ "key": key, "type": 3 }),
+                &cookie,
+            )
+            .await?;
         let set_cookies: Vec<String> = response
             .headers()
             .get_all(header::SET_COOKIE)
@@ -267,13 +333,19 @@ impl MusicProvider for NeteaseProvider {
                 nickname: parse::text(&value, "nickname"),
             }),
             Some(803) => {
-                let additions = set_cookies
+                let mut additions = set_cookies
                     .iter()
                     .filter_map(|raw| crypto::parse_set_cookie(raw))
                     .map(|(name, value)| format!("{name}={value}"))
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                let merged = crypto::merge_cookie(&cookie, &additions);
+                    .collect::<Vec<_>>();
+                if let Some(extra) = value
+                    .get("cookie")
+                    .and_then(Value::as_str)
+                    .filter(|extra| !extra.is_empty())
+                {
+                    additions.push(extra.to_owned());
+                }
+                let merged = crypto::merge_cookie(&cookie, &additions.join("; "));
                 if !is_logged_in(&merged) {
                     return Err(ProviderError::InvalidCookie);
                 }
@@ -281,6 +353,7 @@ impl MusicProvider for NeteaseProvider {
                 self.load_session(merged, account.clone());
                 Ok(QrLoginStatus::Confirmed(account))
             }
+            Some(-462) | Some(8821) | Some(405) => Err(ProviderError::RateLimited),
             _ => Err(ProviderError::Parse),
         }
     }
