@@ -268,9 +268,11 @@ export function SettingsDialog() {
         >
           {app.updateChecking
             ? '检查中...'
-            : app.updateInfo?.hasUpdate
-              ? `更新至 v${app.updateInfo.latestVersion}`
-              : '检查更新'}
+            : app.updateReady && app.updateInfo
+              ? `重启更新 v${app.updateInfo.latestVersion}`
+              : app.updateInfo?.hasUpdate
+                ? `更新至 v${app.updateInfo.latestVersion}`
+                : '检查更新'}
         </button>
       </div>
     </Modal>

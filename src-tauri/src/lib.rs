@@ -219,6 +219,7 @@ pub fn run() {
             commands::get_app_version,
             commands::check_app_update,
             commands::install_app_update,
+            commands::apply_app_update,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

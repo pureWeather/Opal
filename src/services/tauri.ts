@@ -130,11 +130,11 @@ export interface UpdateProgress {
   downloaded: number;
   total: number | null;
   percent: number;
-  stage: 'downloading' | 'verifying' | 'installing';
+  stage: 'downloading' | 'verifying' | 'ready' | 'installing';
 }
 
 export interface UpdateInstallOutcome {
-  status: 'installing' | 'permission_required';
+  status: 'installing' | 'ready_to_restart' | 'permission_required';
   message: string;
 }
 
@@ -147,6 +147,11 @@ export const installAppUpdate = (
   version: string,
   installKind?: string | null,
 ) => invoke<UpdateInstallOutcome>('install_app_update', { url, sha256, version, installKind });
+export const applyAppUpdate = (
+  sha256: string,
+  version: string,
+  installKind?: string | null,
+) => invoke<UpdateInstallOutcome>('apply_app_update', { sha256, version, installKind });
 
 // ---- Android Media3 原生后台音频 ----
 export interface NativeLoadPayload {

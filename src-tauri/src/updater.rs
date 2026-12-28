@@ -235,6 +235,29 @@ async fn file_matches_sha256(path: &std::path::Path, expected: &str) -> bool {
     hex::encode(hasher.finalize()).eq_ignore_ascii_case(expected)
 }
 
+fn resolve_package_location(
+    app: &tauri::AppHandle,
+    version: &str,
+    install_kind: Option<&str>,
+) -> AppResult<(std::path::PathBuf, String, bool)> {
+    let dir = match crate::portable_root() {
+        Some(root) => root.join("data").join("updates"),
+        None => app.path().app_cache_dir()?.join("updates"),
+    };
+    let safe_version: String = version
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let use_installer =
+        cfg!(target_os = "windows") && matches!(install_kind, Some("installer"));
+    let file_name = if use_installer {
+        format!("Opal-v{safe_version}-setup.exe")
+    } else {
+        format!("Opal-v{safe_version}.{}", package_extension())
+    };
+    Ok((dir, file_name, use_installer))
+}
+
 pub async fn install_update(
     app: &tauri::AppHandle,
     url: String,
@@ -246,23 +269,9 @@ pub async fn install_update(
         return Err(AppError::Update("更新包信息无效".into()));
     }
 
-    let dir = match crate::portable_root() {
-        Some(root) => root.join("data").join("updates"),
-        None => app.path().app_cache_dir()?.join("updates"),
-    };
+    let (dir, file_name, _use_installer) =
+        resolve_package_location(app, &version, install_kind.as_deref())?;
     tokio::fs::create_dir_all(&dir).await?;
-
-    let safe_version: String = version
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        .collect();
-    let use_installer = cfg!(target_os = "windows")
-        && matches!(install_kind.as_deref(), Some("installer"));
-    let file_name = if use_installer {
-        format!("Opal-v{safe_version}-setup.exe")
-    } else {
-        format!("Opal-v{safe_version}.{}", package_extension())
-    };
     let final_path = dir.join(&file_name);
     let part_path = dir.join(format!("{file_name}.part"));
 
@@ -338,18 +347,17 @@ pub async fn install_update(
             .map_err(|_| AppError::Update(DOWNLOAD_FAILED.into()))?;
         (downloaded, total)
     };
-    let _ = app.emit(
-        "update:progress",
-        UpdateProgress {
-            downloaded,
-            total,
-            percent: 100,
-            stage: "installing".into(),
-        },
-    );
-
     #[cfg(target_os = "android")]
     {
+        let _ = app.emit(
+            "update:progress",
+            UpdateProgress {
+                downloaded,
+                total,
+                percent: 100,
+                stage: "installing".into(),
+            },
+        );
         let outcome = app
             .state::<crate::mobile_audio::MobileAudio<tauri::Wry>>()
             .install_apk(crate::mobile_audio::InstallApkPayload {
@@ -365,6 +373,59 @@ pub async fn install_update(
 
     #[cfg(target_os = "windows")]
     {
+        let _ = app.emit(
+            "update:progress",
+            UpdateProgress {
+                downloaded,
+                total,
+                percent: 100,
+                stage: "ready".into(),
+            },
+        );
+        Ok(UpdateInstallOutcome {
+            status: "ready_to_restart".into(),
+            message: "更新已就绪".into(),
+        })
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    {
+        let _ = (downloaded, total);
+        Err(AppError::Update("当前平台暂不支持应用内自动安装".into()))
+    }
+}
+
+pub async fn apply_update(
+    app: &tauri::AppHandle,
+    sha256: String,
+    version: String,
+    install_kind: Option<String>,
+) -> AppResult<UpdateInstallOutcome> {
+    if !validate_sha256(&sha256) {
+        return Err(AppError::Update("更新包信息无效".into()));
+    }
+    let (dir, file_name, use_installer) =
+        resolve_package_location(app, &version, install_kind.as_deref())?;
+    let final_path = dir.join(&file_name);
+    if !file_matches_sha256(&final_path, &sha256).await {
+        return Err(AppError::Update("更新包已失效，请重新下载".into()));
+    }
+    let size = tokio::fs::metadata(&final_path)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app.emit(
+            "update:progress",
+            UpdateProgress {
+                downloaded: size,
+                total: Some(size),
+                percent: 100,
+                stage: "installing".into(),
+            },
+        );
         if use_installer {
             launch_windows_nsis_update(app, &final_path)?;
             return Ok(UpdateInstallOutcome {
@@ -379,9 +440,10 @@ pub async fn install_update(
         })
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    #[cfg(not(target_os = "windows"))]
     {
-        Err(AppError::Update("当前平台暂不支持应用内自动安装".into()))
+        let _ = (size, use_installer);
+        Err(AppError::Update("当前平台无需手动重启安装".into()))
     }
 }
 

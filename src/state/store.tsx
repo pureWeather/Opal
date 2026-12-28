@@ -152,8 +152,10 @@ export interface AppStore {
   updateChecking: boolean;
   updateInstalling: boolean;
   updateProgress: api.UpdateProgress | null;
+  updateReady: boolean;
   checkForUpdates: (manual?: boolean) => void;
   startUpdate: () => void;
+  confirmUpdateRestart: () => void;
 
   lyric: LyricDocument | null;
   lyricLoading: boolean;
@@ -270,6 +272,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateInstalling, setUpdateInstalling] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<api.UpdateProgress | null>(null);
+  const [updateReady, setUpdateReady] = useState(false);
   const updateBusyRef = useRef(false);
 
   const prefersReduced = usePrefersReducedMotion();
@@ -285,6 +288,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // ---- 版本与更新 ----
   const updateInstallingRef = useRef(updateInstalling);
   updateInstallingRef.current = updateInstalling;
+  const updateInfoRef = useRef(updateInfo);
+  updateInfoRef.current = updateInfo;
 
   const checkForUpdates = useCallback(
     (manual = false) => {
@@ -300,6 +305,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           updateBusyRef.current = false;
           setUpdateChecking(false);
           setUpdateInfo(res);
+          if (!res.hasUpdate || res.latestVersion !== updateInfoRef.current?.latestVersion) {
+            setUpdateReady(false);
+          }
           if (res.hasUpdate) setDialog('update');
           else if (manual) showToast('已是最新版本');
         },
@@ -326,7 +334,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ).then(
       (outcome) => {
         setUpdateInstalling(false);
-        showToast(outcome.message);
+        if (outcome.status === 'ready_to_restart') {
+          setUpdateReady(true);
+          setUpdateProgress((prev) => ({
+            downloaded: prev?.downloaded ?? 0,
+            total: prev?.total ?? null,
+            percent: 100,
+            stage: 'ready',
+          }));
+          setDialog('update');
+        } else {
+          showToast(outcome.message);
+        }
       },
       (err) => {
         setUpdateInstalling(false);
@@ -335,6 +354,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
     );
   }, [updateInfo, showToast]);
+
+  const confirmUpdateRestart = useCallback(() => {
+    const info = updateInfo;
+    if (!info?.hasUpdate || !info.sha256 || !updateReady || updateInstallingRef.current) return;
+    setUpdateInstalling(true);
+    setUpdateProgress((prev) => ({
+      downloaded: prev?.downloaded ?? 0,
+      total: prev?.total ?? null,
+      percent: 100,
+      stage: 'installing',
+    }));
+    api.applyAppUpdate(info.sha256, info.latestVersion, info.installKind).then(
+      (outcome) => {
+        showToast(outcome.message);
+      },
+      (err) => {
+        setUpdateInstalling(false);
+        setUpdateReady(false);
+        setUpdateProgress(null);
+        showToast(String(err) || '启动更新失败，请重试');
+      },
+    );
+  }, [updateInfo, updateReady, showToast]);
 
   useEffect(() => {
     void api.getAppVersion().then(setAppVersion, () => {});
@@ -853,8 +895,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     updateChecking,
     updateInstalling,
     updateProgress,
+    updateReady,
     checkForUpdates,
     startUpdate,
+    confirmUpdateRestart,
     lyric,
     lyricLoading,
     liked,

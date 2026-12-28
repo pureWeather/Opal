@@ -603,3 +603,13 @@ pub async fn install_app_update(
 ) -> AppResult<UpdateInstallOutcome> {
     Box::pin(updater::install_update(&app, url, sha256, version, install_kind)).await
 }
+
+#[tauri::command]
+pub async fn apply_app_update(
+    app: AppHandle,
+    sha256: String,
+    version: String,
+    install_kind: Option<String>,
+) -> AppResult<UpdateInstallOutcome> {
+    Box::pin(updater::apply_update(&app, sha256, version, install_kind)).await
+}
