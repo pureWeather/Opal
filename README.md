@@ -1,42 +1,34 @@
 <div align="center">
 
-<img src="docs/assets/hero-zh.svg" alt="Opal · 琉音" width="100%" />
+<img src="docs/assets/hero-zh.webp" alt="Opal · 琉音 — 聚合网易云与 QQ 音乐的跨端无损播放器" width="100%" />
 
 <br />
 <br />
 
-<img src="src-tauri/icons/icon.png" alt="Opal Icon" width="84" height="84" />
-
-<h3>Opal · 琉音</h3>
-
 <p>
-  <strong>把液态玻璃光影、逐字歌词与无损流媒装进不到 5 MB 安装包的跨端音乐播放器</strong>
-</p>
-
-<p>
-  <a href="README.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-fb7185?style=for-the-badge" alt="简体中文" /></a>
-  <a href="README_EN.md"><img src="https://img.shields.io/badge/Language-English-6366f1?style=for-the-badge" alt="English" /></a>
+  <a href="README.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-d96b5c?style=for-the-badge" alt="简体中文" /></a>
+  <a href="README_EN.md"><img src="https://img.shields.io/badge/Language-English-2b2d33?style=for-the-badge" alt="English" /></a>
 </p>
 
 <p>
   <a href="https://github.com/pureWeather/Opal/releases/latest">
-    <img src="https://img.shields.io/github/v/release/pureWeather/Opal?style=flat-square&logo=github&color=fb7185&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="Latest Release" />
+    <img src="https://img.shields.io/github/v/release/pureWeather/Opal?style=flat-square&logo=github&color=d96b5c&labelColor=1c1d21&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="Latest Release" />
   </a>
   <a href="https://github.com/pureWeather/Opal/releases">
-    <img src="https://img.shields.io/github/downloads/pureWeather/Opal/total?style=flat-square&color=c084fc&label=%E6%80%BB%E4%B8%8B%E8%BD%BD%E9%87%8F" alt="Total Downloads" />
+    <img src="https://img.shields.io/github/downloads/pureWeather/Opal/total?style=flat-square&color=2b2d33&labelColor=1c1d21&label=%E6%80%BB%E4%B8%8B%E8%BD%BD%E9%87%8F" alt="Total Downloads" />
   </a>
   <a href="https://github.com/pureWeather/Opal/stargazers">
-    <img src="https://img.shields.io/github/stars/pureWeather/Opal?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars" />
+    <img src="https://img.shields.io/github/stars/pureWeather/Opal?style=flat-square&color=2b2d33&labelColor=1c1d21&label=Stars" alt="GitHub Stars" />
   </a>
-  <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Android%20ARM64-38bdf8?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Android%20ARM64-2b2d33?style=flat-square&labelColor=1c1d21" alt="Platform" />
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
-  <img src="https://img.shields.io/badge/Rust-2024%20Edition-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=111827" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Android-Kotlin%20Media3-3DDC84?style=flat-square&logo=android&logoColor=111827" alt="Android Media3" />
+  <img src="https://img.shields.io/badge/Tauri-v2-2b2d33?style=flat-square&labelColor=1c1d21&logo=tauri&logoColor=e5e5e5" alt="Tauri v2" />
+  <img src="https://img.shields.io/badge/Rust-2024%20Edition-2b2d33?style=flat-square&labelColor=1c1d21&logo=rust&logoColor=e5e5e5" alt="Rust" />
+  <img src="https://img.shields.io/badge/React-19-2b2d33?style=flat-square&labelColor=1c1d21&logo=react&logoColor=e5e5e5" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-Strict-2b2d33?style=flat-square&labelColor=1c1d21&logo=typescript&logoColor=e5e5e5" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Android-Kotlin%20Media3-2b2d33?style=flat-square&labelColor=1c1d21&logo=android&logoColor=e5e5e5" alt="Android Media3" />
 </p>
 
 <p>
@@ -156,10 +148,10 @@ flowchart LR
   Engine --> QQ
   Core <--> Native
 
-  classDef ui fill:#1e1b4b,stroke:#818cf8,color:#e0e7ff,stroke-width:1.5px;
-  classDef bridge fill:#3b0764,stroke:#c084fc,color:#f3e8ff,stroke-width:1.5px;
-  classDef core fill:#3f0d1f,stroke:#fb7185,color:#ffe4e6,stroke-width:1.5px;
-  classDef native fill:#0c4a6e,stroke:#38bdf8,color:#e0f2fe,stroke-width:1.5px;
+  classDef ui fill:#1c1d21,stroke:#52555e,color:#f3f2ef,stroke-width:1.2px;
+  classDef bridge fill:#232429,stroke:#6b6f7a,color:#f3f2ef,stroke-width:1.2px;
+  classDef core fill:#261c1d,stroke:#d96b5c,color:#fae6e3,stroke-width:1.3px;
+  classDef native fill:#191d22,stroke:#586575,color:#e5ebf2,stroke-width:1.2px;
   class Desk,Mob ui;
   class Cmd bridge;
   class Engine,Netease,QQ,Lx,Upd core;
@@ -234,10 +226,6 @@ pwsh -File scripts/release.ps1 -Version 0.1.5 -Notes "本次更新说明"
 
 <div align="center">
 
-如果 **Opal · 琉音** 让你的听歌体验更舒服了一点，欢迎点一颗 ⭐ **Star** 支持！
-
-<br />
-
-<img src="docs/assets/footer-wave.svg" alt="Opal Wave" width="100%" />
+<sub>如果 <strong>Opal · 琉音</strong> 让你的听歌体验更舒服了一点，欢迎点一颗 ⭐ Star 支持。</sub>
 
 </div>
