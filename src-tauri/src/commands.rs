@@ -599,6 +599,7 @@ pub async fn install_app_update(
     url: String,
     sha256: String,
     version: String,
+    install_kind: Option<String>,
 ) -> AppResult<UpdateInstallOutcome> {
-    updater::install_update(&app, url, sha256, version).await
+    updater::install_update(&app, url, sha256, version, install_kind).await
 }

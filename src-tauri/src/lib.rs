@@ -9,7 +9,7 @@ mod tests;
 #[cfg(desktop)]
 mod tray;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -145,7 +145,10 @@ pub fn run() {
     );
     let result = builder
         .setup(|app| {
-            let dir = app.path().app_data_dir()?;
+            let dir = match portable_root() {
+                Some(root) => root.join("data"),
+                None => app.path().app_data_dir()?,
+            };
             app.manage(tauri::async_runtime::block_on(AppState::open(&dir))?);
             app.manage(smtc::MediaBridge::new(app.handle()));
             #[cfg(desktop)]
@@ -221,6 +224,27 @@ pub fn run() {
     if let Err(error) = result {
         eprintln!("MusicPe 启动失败：{error}");
     }
+}
+
+/// 便携版检测：可执行文件同级存在 portable 目录或 portable.flag 标记
+#[cfg(any(desktop, test))]
+pub(crate) fn portable_root_in(exe_dir: &Path) -> Option<PathBuf> {
+    if exe_dir.join("portable").exists() || exe_dir.join("portable.flag").exists() {
+        Some(exe_dir.to_path_buf())
+    } else {
+        None
+    }
+}
+
+#[cfg(desktop)]
+pub(crate) fn portable_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    portable_root_in(exe.parent()?)
+}
+
+#[cfg(not(desktop))]
+pub(crate) fn portable_root() -> Option<PathBuf> {
+    None
 }
 
 /// 关闭窗口时按设置隐藏到托盘或直接退出

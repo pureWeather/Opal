@@ -123,6 +123,7 @@ export interface UpdateCheckResult {
   publishedAt: string | null;
   downloadUrl: string | null;
   sha256: string | null;
+  installKind: 'installer' | 'portable' | 'apk' | null;
 }
 
 export interface UpdateProgress {
@@ -140,8 +141,12 @@ export interface UpdateInstallOutcome {
 export const getAppVersion = () =>
   isTauri() ? invoke<string>('get_app_version').catch(() => '0.1.0') : Promise.resolve('0.1.0');
 export const checkAppUpdate = () => invoke<UpdateCheckResult>('check_app_update');
-export const installAppUpdate = (url: string, sha256: string, version: string) =>
-  invoke<UpdateInstallOutcome>('install_app_update', { url, sha256, version });
+export const installAppUpdate = (
+  url: string,
+  sha256: string,
+  version: string,
+  installKind?: string | null,
+) => invoke<UpdateInstallOutcome>('install_app_update', { url, sha256, version, installKind });
 
 // ---- Android Media3 原生后台音频 ----
 export interface NativeLoadPayload {

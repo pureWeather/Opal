@@ -62,27 +62,65 @@ $manifest = [ordered]@{
 }
 
 if (-not $SkipWindows) {
-  Write-Host '==> 构建 Windows Release...'
+  Write-Host '==> 构建 Windows Release（NSIS 安装包 + 便携版）...'
   $procs = Get-Process -Name 'musicpe-app' -ErrorAction SilentlyContinue
   if ($procs) {
     $procs | Stop-Process -Force
     $procs | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 600
   }
-  & pnpm build
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  & cargo build --release -p musicpe-app --features custom-protocol --offline
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $prevOffline = $env:CARGO_NET_OFFLINE
+  $env:CARGO_NET_OFFLINE = 'true'
+  try {
+    & pnpm tauri build --bundles nsis
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  } finally {
+    if ($null -eq $prevOffline) { Remove-Item Env:CARGO_NET_OFFLINE -ErrorAction SilentlyContinue }
+    else { $env:CARGO_NET_OFFLINE = $prevOffline }
+  }
 
-  $winFile = "Opal-$tag-windows-x64.exe"
+  $portableSrc = Join-Path $root 'target\release\musicpe-app.exe'
+  if (-not (Test-Path -LiteralPath $portableSrc)) { throw "未找到 Windows 可执行文件：$portableSrc" }
+
+  $nsisDir = Join-Path $root 'target\release\bundle\nsis'
+  $setupSrc = Get-ChildItem -LiteralPath $nsisDir -Filter '*setup.exe' -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1
+  if (-not $setupSrc) { throw "未找到 NSIS 安装包：$nsisDir" }
+
+  $winInstallerFile = "Opal-$tag-windows-x64-setup.exe"
+  $winInstallerOut = Join-Path $releaseDir $winInstallerFile
+  Copy-Item -Force -LiteralPath $setupSrc.FullName -Destination $winInstallerOut
+  $winInstallerHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $winInstallerOut).Hash.ToLowerInvariant()
+  $manifest['windowsInstaller'] = [ordered]@{
+    url    = "$baseDownload/$winInstallerFile"
+    sha256 = $winInstallerHash
+  }
+
+  $winFile = "Opal-$tag-windows-x64-portable.exe"
   $winOut = Join-Path $releaseDir $winFile
-  Copy-Item -Force (Join-Path $root 'target\release\musicpe-app.exe') $winOut
-  $winHash = (Get-FileHash -Algorithm SHA256 $winOut).Hash.ToLowerInvariant()
+  Copy-Item -Force -LiteralPath $portableSrc -Destination $winOut
+  $winHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $winOut).Hash.ToLowerInvariant()
   $manifest['windows'] = [ordered]@{
     url    = "$baseDownload/$winFile"
     sha256 = $winHash
   }
-  Write-Host ("Windows 产物：{0} ({1:N2} MB)" -f $winOut, ((Get-Item $winOut).Length / 1MB))
+
+  $zipFile = "Opal-$tag-windows-x64-portable.zip"
+  $zipOut = Join-Path $releaseDir $zipFile
+  $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("opal-portable-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+  try {
+    Copy-Item -Force -LiteralPath $portableSrc -Destination (Join-Path $tmpDir 'Opal.exe')
+    New-Item -ItemType File -Force -Path (Join-Path $tmpDir 'portable') | Out-Null
+    Compress-Archive -Path (Join-Path $tmpDir '*') -DestinationPath $zipOut -Force
+  } finally {
+    Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
+  Write-Host ("Windows 安装版：{0} ({1:N2} MB)" -f $winInstallerOut, ((Get-Item -LiteralPath $winInstallerOut).Length / 1MB))
+  Write-Host ("Windows 便携版：{0} ({1:N2} MB)" -f $winOut, ((Get-Item -LiteralPath $winOut).Length / 1MB))
+  Write-Host ("Windows 便携包：{0} ({1:N2} MB)" -f $zipOut, ((Get-Item -LiteralPath $zipOut).Length / 1MB))
 }
 
 if (-not $SkipAndroid) {

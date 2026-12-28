@@ -31,6 +31,8 @@ pub struct ReleaseManifest {
     pub published_at: Option<String>,
     pub android: Option<ReleaseAsset>,
     pub windows: Option<ReleaseAsset>,
+    #[serde(default)]
+    pub windows_installer: Option<ReleaseAsset>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -43,6 +45,7 @@ pub struct UpdateCheckResult {
     pub published_at: Option<String>,
     pub download_url: Option<String>,
     pub sha256: Option<String>,
+    pub install_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -112,6 +115,47 @@ fn package_extension() -> &'static str {
     }
 }
 
+/// 非便携版且同级存在 NSIS 卸载器时视为安装版
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn is_installed_dir(exe_dir: &std::path::Path) -> bool {
+    if crate::portable_root_in(exe_dir).is_some() {
+        return false;
+    }
+    exe_dir.join("uninstall.exe").is_file()
+}
+
+fn is_windows_installed() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(is_installed_dir))
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// 安装版优先用 NSIS 安装包，否则回退到单文件便携包
+pub(crate) fn select_windows_asset(
+    manifest: &ReleaseManifest,
+    installed: bool,
+) -> Option<(&ReleaseAsset, &'static str)> {
+    if installed {
+        let installer = manifest.windows_installer.as_ref();
+        let fallback = manifest.windows.as_ref();
+        return installer
+            .map(|asset| (asset, "installer"))
+            .or_else(|| fallback.map(|asset| (asset, "portable")));
+    }
+    manifest
+        .windows
+        .as_ref()
+        .map(|asset| (asset, "portable"))
+}
+
 pub async fn check_update() -> AppResult<UpdateCheckResult> {
     let current = current_version();
     let client = reqwest::Client::builder()
@@ -135,6 +179,7 @@ pub async fn check_update() -> AppResult<UpdateCheckResult> {
             published_at: None,
             download_url: None,
             sha256: None,
+            install_kind: None,
         });
     }
 
@@ -144,12 +189,15 @@ pub async fn check_update() -> AppResult<UpdateCheckResult> {
         .map_err(|_| AppError::Update("检查更新失败，请检查网络连接".into()))?;
 
     // 按编译目标平台选择对应安装包资产
-    let asset = if cfg!(target_os = "android") {
-        manifest.android.as_ref()
+    let (asset, install_kind) = if cfg!(target_os = "android") {
+        (manifest.android.as_ref(), Some("apk"))
     } else if cfg!(target_os = "windows") {
-        manifest.windows.as_ref()
+        match select_windows_asset(&manifest, is_windows_installed()) {
+            Some((asset, kind)) => (Some(asset), Some(kind)),
+            None => (None, None),
+        }
     } else {
-        None
+        (None, None)
     };
 
     let asset = asset.filter(|a| a.url.starts_with("https://") && validate_sha256(&a.sha256));
@@ -157,6 +205,7 @@ pub async fn check_update() -> AppResult<UpdateCheckResult> {
     let asset = if has_update { asset } else { None };
     let download_url = asset.map(|a| a.url.clone());
     let sha256 = asset.map(|a| a.sha256.clone());
+    let install_kind = asset.and(install_kind).map(str::to_string);
 
     Ok(UpdateCheckResult {
         current_version: current,
@@ -166,6 +215,7 @@ pub async fn check_update() -> AppResult<UpdateCheckResult> {
         published_at: manifest.published_at,
         download_url,
         sha256,
+        install_kind,
     })
 }
 
@@ -190,19 +240,29 @@ pub async fn install_update(
     url: String,
     sha256: String,
     version: String,
+    install_kind: Option<String>,
 ) -> AppResult<UpdateInstallOutcome> {
     if !url.starts_with("https://") || !validate_sha256(&sha256) {
         return Err(AppError::Update("更新包信息无效".into()));
     }
 
-    let dir = app.path().app_cache_dir()?.join("updates");
+    let dir = match crate::portable_root() {
+        Some(root) => root.join("data").join("updates"),
+        None => app.path().app_cache_dir()?.join("updates"),
+    };
     tokio::fs::create_dir_all(&dir).await?;
 
     let safe_version: String = version
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
-    let file_name = format!("Opal-v{safe_version}.{}", package_extension());
+    let use_installer = cfg!(target_os = "windows")
+        && matches!(install_kind.as_deref(), Some("installer"));
+    let file_name = if use_installer {
+        format!("Opal-v{safe_version}-setup.exe")
+    } else {
+        format!("Opal-v{safe_version}.{}", package_extension())
+    };
     let final_path = dir.join(&file_name);
     let part_path = dir.join(format!("{file_name}.part"));
 
@@ -303,6 +363,13 @@ pub async fn install_update(
 
     #[cfg(target_os = "windows")]
     {
+        if use_installer {
+            launch_windows_nsis_update(app, &final_path)?;
+            return Ok(UpdateInstallOutcome {
+                status: "installing".into(),
+                message: "正在静默更新并重启".into(),
+            });
+        }
         launch_windows_self_update(app, &final_path)?;
         Ok(UpdateInstallOutcome {
             status: "installing".into(),
@@ -314,6 +381,77 @@ pub async fn install_update(
     {
         Err(AppError::Update("当前平台暂不支持应用内自动安装".into()))
     }
+}
+
+/// 用后台脚本等待旧进程退出后调用 NSIS 静默覆盖安装到当前目录并重启
+#[cfg(target_os = "windows")]
+#[allow(clippy::zombie_processes)] // 更新脚本需在旧进程退出后独立运行，不等待其结束
+fn launch_windows_nsis_update(app: &tauri::AppHandle, package: &std::path::Path) -> AppResult<()> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let current_exe = std::env::current_exe()
+        .map_err(|_| AppError::Update("无法定位当前程序，请手动重启后重试".into()))?;
+    let install_dir = current_exe
+        .parent()
+        .ok_or_else(|| AppError::Update(DOWNLOAD_FAILED.into()))?;
+    let pid = std::process::id();
+    let dir = package
+        .parent()
+        .ok_or_else(|| AppError::Update(DOWNLOAD_FAILED.into()))?;
+    let script_path = dir.join("apply-nsis-update.cmd");
+    std::fs::write(
+        &script_path,
+        windows_nsis_update_script(&current_exe, install_dir, package, pid),
+    )
+    .map_err(|_| AppError::Update("无法写入更新脚本，请重试".into()))?;
+
+    std::process::Command::new("cmd")
+        .arg("/C")
+        .arg(&script_path)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|_| AppError::Update("无法启动更新程序，请重试".into()))?;
+
+    // 先让 IPC 正常返回结果，再退出进程交给脚本静默安装
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        handle.exit(0);
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_nsis_update_script(
+    target: &std::path::Path,
+    install_dir: &std::path::Path,
+    package: &std::path::Path,
+    pid: u32,
+) -> String {
+    let target = target.display();
+    let install_dir = install_dir.display();
+    let package = package.display();
+    format!(
+        "@echo off\r\n\
+         chcp 65001 >nul\r\n\
+         set \"TARGET={target}\"\r\n\
+         set \"PKG={package}\"\r\n\
+         set \"TRY=0\"\r\n\
+         :wait\r\n\
+         tasklist /FI \"PID eq {pid}\" /NH 2>nul | find \"{pid}\" >nul\r\n\
+         if errorlevel 1 goto ready\r\n\
+         set /a TRY+=1\r\n\
+         if %TRY% GEQ 30 goto ready\r\n\
+         ping -n 2 127.0.0.1 >nul\r\n\
+         goto wait\r\n\
+         :ready\r\n\
+         start \"\" /WAIT \"%PKG%\" /S /D={install_dir}\r\n\
+         del \"%PKG%\" >nul 2>&1\r\n\
+         start \"\" \"%TARGET%\"\r\n\
+         (goto) 2>nul & del \"%~f0\"\r\n"
+    )
 }
 
 /// 用后台脚本等待旧进程退出后替换可执行文件并重新启动
@@ -452,5 +590,106 @@ mod tests {
             serde_json::from_str(r#"{ "version": "1.0.0" }"#).expect("minimal");
         assert!(minimal.notes.is_empty());
         assert!(minimal.published_at.is_none());
+        assert!(minimal.windows_installer.is_none());
+    }
+
+    #[test]
+    fn deserializes_manifest_with_windows_installer() {
+        let json = r#"{
+            "version": "0.2.0",
+            "windows": {
+                "url": "https://example.com/Opal-windows-x64-portable.exe",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            },
+            "windowsInstaller": {
+                "url": "https://example.com/Opal-windows-x64-setup.exe",
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            }
+        }"#;
+        let manifest: ReleaseManifest = serde_json::from_str(json).expect("manifest");
+        assert_eq!(
+            manifest.windows_installer.expect("installer").url,
+            "https://example.com/Opal-windows-x64-setup.exe"
+        );
+        assert_eq!(
+            manifest.windows.expect("portable").url,
+            "https://example.com/Opal-windows-x64-portable.exe"
+        );
+    }
+
+    #[test]
+    fn selects_windows_asset_by_install_kind() {
+        let both: ReleaseManifest = serde_json::from_str(
+            r#"{
+                "version": "0.2.0",
+                "windows": { "url": "https://example.com/portable.exe", "sha256": "aa" },
+                "windowsInstaller": { "url": "https://example.com/setup.exe", "sha256": "bb" }
+            }"#,
+        )
+        .expect("both");
+        let (asset, kind) = select_windows_asset(&both, true).expect("installed picks installer");
+        assert_eq!(asset.url, "https://example.com/setup.exe");
+        assert_eq!(kind, "installer");
+        let (asset, kind) = select_windows_asset(&both, false).expect("portable picks portable");
+        assert_eq!(asset.url, "https://example.com/portable.exe");
+        assert_eq!(kind, "portable");
+
+        let portable_only: ReleaseManifest = serde_json::from_str(
+            r#"{
+                "version": "0.2.0",
+                "windows": { "url": "https://example.com/portable.exe", "sha256": "aa" }
+            }"#,
+        )
+        .expect("portable_only");
+        let (asset, kind) =
+            select_windows_asset(&portable_only, true).expect("installed falls back");
+        assert_eq!(asset.url, "https://example.com/portable.exe");
+        assert_eq!(kind, "portable");
+        let (asset, kind) = select_windows_asset(&portable_only, false).expect("portable");
+        assert_eq!(asset.url, "https://example.com/portable.exe");
+        assert_eq!(kind, "portable");
+
+        let none: ReleaseManifest =
+            serde_json::from_str(r#"{ "version": "0.2.0" }"#).expect("none");
+        assert!(select_windows_asset(&none, true).is_none());
+        assert!(select_windows_asset(&none, false).is_none());
+    }
+
+    #[test]
+    fn detects_installed_and_portable_dirs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(crate::portable_root_in(dir.path()).is_none());
+        assert!(!is_installed_dir(dir.path()));
+
+        std::fs::write(dir.path().join("uninstall.exe"), b"").expect("uninstall");
+        assert!(is_installed_dir(dir.path()));
+        assert!(crate::portable_root_in(dir.path()).is_none());
+
+        std::fs::write(dir.path().join("portable"), b"").expect("portable");
+        assert_eq!(
+            crate::portable_root_in(dir.path()),
+            Some(dir.path().to_path_buf())
+        );
+        assert!(!is_installed_dir(dir.path()));
+
+        let other = tempfile::tempdir().expect("tempdir");
+        std::fs::write(other.path().join("portable.flag"), b"").expect("flag");
+        assert_eq!(
+            crate::portable_root_in(other.path()),
+            Some(other.path().to_path_buf())
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn nsis_update_script_is_silent_and_restarts() {
+        let target = std::path::Path::new(r"C:\App\Opal.exe");
+        let install_dir = std::path::Path::new(r"C:\App");
+        let package = std::path::Path::new(r"C:\App\data\updates\Opal-v0.2.0-setup.exe");
+        let script = windows_nsis_update_script(target, install_dir, package, 4321);
+        assert!(script.contains(r#"/S /D=C:\App"#));
+        assert!(!script.contains(r#"/D=C:\App\""#));
+        assert!(script.contains("PID eq 4321"));
+        assert!(script.contains(r#"start "" "%TARGET%""#));
     }
 }

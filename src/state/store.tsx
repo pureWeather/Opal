@@ -318,7 +318,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!info?.hasUpdate || !info.downloadUrl || !info.sha256 || updateInstallingRef.current) return;
     setUpdateInstalling(true);
     setUpdateProgress({ downloaded: 0, total: null, percent: 0, stage: 'downloading' });
-    api.installAppUpdate(info.downloadUrl, info.sha256, info.latestVersion).then(
+    api.installAppUpdate(
+      info.downloadUrl,
+      info.sha256,
+      info.latestVersion,
+      info.installKind,
+    ).then(
       (outcome) => {
         setUpdateInstalling(false);
         showToast(outcome.message);
