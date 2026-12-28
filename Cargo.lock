@@ -2281,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "musicpe-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "aes",
  "async-trait",
@@ -2749,7 +2749,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "player-engine"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-stream",
  "axum",
@@ -2838,7 +2838,7 @@ dependencies = [
 
 [[package]]
 name = "provider-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "serde",
@@ -2848,7 +2848,7 @@ dependencies = [
 
 [[package]]
 name = "provider-netease"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "aes",
  "async-trait",
@@ -2872,7 +2872,7 @@ dependencies = [
 
 [[package]]
 name = "provider-qqmusic"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
