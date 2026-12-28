@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { AppProvider, useApp } from './state/store';
 import { useIsMobile } from './hooks/useMediaQuery';
 import { usePalette } from './hooks/usePalette';
@@ -43,6 +43,46 @@ function DesktopShell() {
   );
 }
 
+function ToastLayer() {
+  const { toast } = useApp();
+  const ref = useRef<HTMLDivElement>(null);
+  const [label, setLabel] = useState(toast);
+
+  useLayoutEffect(() => {
+    if (toast) setLabel(toast);
+    const el = ref.current;
+    if (!el || typeof el.showPopover !== 'function') return;
+    if (toast) {
+      try {
+        if (el.matches(':popover-open')) el.hidePopover();
+        el.showPopover();
+      } catch {
+        // 忽略重复切换或非活动文档异常
+      }
+    } else if (el.matches(':popover-open')) {
+      try {
+        el.hidePopover();
+      } catch {
+        // 忽略已关闭异常
+      }
+    }
+  }, [toast]);
+
+  return (
+    <div role="region" aria-label="通知" className="toast-region">
+      <div
+        ref={ref}
+        popover="manual"
+        className={`toast${toast ? ' is-open' : ''}`}
+        role="status"
+        aria-live="polite"
+      >
+        {label}
+      </div>
+    </div>
+  );
+}
+
 function Root() {
   const app = useApp();
   const isMobile = useIsMobile();
@@ -58,11 +98,7 @@ function Root() {
       <UpdateDialog />
       <CommentsDrawer />
       <TrackContextMenu />
-      {app.toast && (
-        <div className="toast" role="status">
-          {app.toast}
-        </div>
-      )}
+      <ToastLayer />
     </div>
   );
 }

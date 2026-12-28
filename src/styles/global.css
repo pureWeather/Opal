@@ -245,11 +245,15 @@ body::-webkit-scrollbar {
   color: var(--text-3);
 }
 
-/* 提示 */
+/* 提示（Popover Top Layer，保证浮在原生 <dialog> 及其遮罩最前层） */
+.toast-region {
+  display: contents;
+}
+
 .toast {
   position: fixed;
-  top: calc(14px + env(safe-area-inset-top, 0px));
-  left: 50%;
+  inset: calc(14px + env(safe-area-inset-top, 0px)) auto auto 50%;
+  margin: 0;
   max-width: calc(100vw - 32px);
   z-index: 400;
   padding: 9px 18px;
@@ -262,23 +266,42 @@ body::-webkit-scrollbar {
   font-size: 13px;
   font-weight: 540;
   color: var(--text);
-  animation: toast-in 0.32s ease-out both;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-50%, -12px, 0) scale(0.94);
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
 }
 
-@supports (animation-timing-function: linear(0, 1)) {
-  .toast {
-    animation-timing-function: linear(0, 0.58 38%, 0.93 66%, 1.012 84%, 1);
-  }
+.toast:popover-open {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0) scale(1);
 }
 
-@keyframes toast-in {
-  from {
+@starting-style {
+  .toast:popover-open {
     opacity: 0;
-    transform: translate(-50%, -14px) scale(0.94);
+    transform: translate3d(-50%, -14px, 0) scale(0.94);
   }
-  to {
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  .toast:popover-open {
+    transition-duration: 0.32s;
+    transition-timing-function: linear(0, 0.58 38%, 0.93 66%, 1.012 84%, 1);
+  }
+}
+
+@supports not selector(:popover-open) {
+  .toast {
+    display: none;
+  }
+  .toast.is-open {
+    display: block;
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translate3d(-50%, 0, 0) scale(1);
   }
 }
 
@@ -1400,6 +1423,10 @@ body::-webkit-scrollbar {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .toast {
+    transition-duration: 0.1s;
+    transform: translate3d(-50%, 0, 0);
+  }
   .track-ctx-menu,
   .cmt-backdrop,
   .cmt-drawer,
@@ -1417,6 +1444,11 @@ body::-webkit-scrollbar {
   .cmt-reply-toggle.on svg {
     transform: none;
   }
+}
+
+[data-reduced-motion='true'] .toast {
+  transition-duration: 0.1s;
+  transform: translate3d(-50%, 0, 0);
 }
 
 [data-reduced-motion='true'] .track-ctx-menu,
