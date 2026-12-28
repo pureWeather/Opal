@@ -39,6 +39,8 @@ pub enum AppError {
     Update(String),
     #[error("{0}")]
     Lx(String),
+    #[error("{0}")]
+    CacheDir(String),
 }
 
 impl Serialize for AppError {
@@ -193,6 +195,9 @@ pub fn run() {
             commands::update_settings,
             commands::get_cache_stats,
             commands::clear_cache,
+            commands::set_cache_dir,
+            commands::pick_cache_dir,
+            commands::open_cache_dir,
             commands::list_lx_sources,
             commands::import_lx_source,
             commands::remove_lx_source,

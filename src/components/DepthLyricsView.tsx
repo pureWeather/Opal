@@ -57,6 +57,7 @@ export function DepthLyricsView({
   const [scrubShown, setScrubShown] = useState(false);
 
   const lines = lyric?.lines ?? [];
+  const credits = lyric?.credits ?? [];
 
   const current = useMemo(() => {
     let idx = -1;
@@ -127,7 +128,7 @@ export function DepthLyricsView({
       </div>
     );
   }
-  if (!lines.length) {
+  if (!lines.length && !credits.length) {
     return (
       <div className="lyrics-empty" onClick={tapToToggle ? handleStageClick : undefined}>
         暂无歌词
@@ -144,6 +145,15 @@ export function DepthLyricsView({
         onClick={tapToToggle ? handleStageClick : undefined}
       >
         <div className="lyrics-inner">
+          {credits.length > 0 && (
+            <div className="lyric-credits">
+              {credits.map((item, idx) => (
+                <span key={idx} className="lyric-credit-item">
+                  {item}
+                </span>
+              ))}
+            </div>
+          )}
           {lines.map((line, i) => {
             const active = i === current;
             const dist = current < 0 ? i : Math.abs(i - current);

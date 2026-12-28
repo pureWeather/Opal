@@ -294,8 +294,9 @@ pub fn get_settings(state: State<'_, AppState>) -> AppResult<Settings> {
 #[tauri::command]
 pub async fn update_settings(
     state: State<'_, AppState>,
-    settings: Settings,
+    mut settings: Settings,
 ) -> AppResult<Settings> {
+    settings.cache_dir = state.store.settings()?.cache_dir;
     state.store.save_settings(&settings)?;
     state.proxy.trim_cache().await?;
     Ok(settings)
@@ -303,7 +304,142 @@ pub async fn update_settings(
 
 #[tauri::command]
 pub fn get_cache_stats(state: State<'_, AppState>) -> AppResult<CacheStats> {
-    Ok(state.store.cache_stats()?)
+    Ok(state.proxy.cache_stats()?)
+}
+
+#[tauri::command]
+pub async fn set_cache_dir(
+    state: State<'_, AppState>,
+    path: Option<String>,
+) -> AppResult<CacheStats> {
+    let path = path
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from);
+    Ok(state.proxy.set_cache_dir(path).await?)
+}
+
+#[cfg(target_os = "windows")]
+struct ComGuard;
+
+#[cfg(target_os = "windows")]
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct CoTaskMemGuard(*mut u16);
+
+#[cfg(target_os = "windows")]
+impl Drop for CoTaskMemGuard {
+    fn drop(&mut self) {
+        unsafe {
+            windows::Win32::System::Com::CoTaskMemFree(Some(self.0 as *const core::ffi::c_void));
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn pick_folder(current: &str, owner_hwnd: Option<isize>) -> Result<Option<String>, String> {
+    use windows::{
+        Win32::{
+            Foundation::{ERROR_CANCELLED, HWND},
+            System::Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+                IBindCtx,
+            },
+            UI::Shell::{
+                FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
+                IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+            },
+        },
+        core::{HRESULT, HSTRING},
+    };
+
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            .ok()
+            .map_err(|error| format!("初始化目录选择器失败：{}", error.message()))?;
+        let _com = ComGuard;
+        let dialog: IFileOpenDialog = CoCreateInstance(
+            &FileOpenDialog,
+            None::<&windows::core::IUnknown>,
+            CLSCTX_INPROC_SERVER,
+        )
+        .map_err(|error| format!("创建目录选择器失败：{}", error.message()))?;
+        dialog
+            .SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+            .map_err(|error| format!("设置目录选择器失败：{}", error.message()))?;
+        dialog
+            .SetTitle(&HSTRING::from("选择缓存目录"))
+            .map_err(|error| format!("设置目录选择器失败：{}", error.message()))?;
+        if !current.trim().is_empty() {
+            let path = HSTRING::from(current);
+            if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                &path,
+                None::<&IBindCtx>,
+            ) {
+                let _ = dialog.SetFolder(&folder);
+            }
+        }
+        let owner = owner_hwnd.map(|handle| HWND(handle as *mut core::ffi::c_void));
+        match dialog.Show(owner) {
+            Ok(()) => (),
+            Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(None),
+            Err(error) => return Err(format!("选择目录失败：{}", error.message())),
+        }
+        let item = dialog
+            .GetResult()
+            .map_err(|error| format!("读取所选目录失败：{}", error.message()))?;
+        let name = item
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .map_err(|error| format!("读取所选目录失败：{}", error.message()))?;
+        let _name_guard = CoTaskMemGuard(name.0);
+        name.to_string()
+            .map(Some)
+            .map_err(|error| format!("读取所选目录失败：{error}"))
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub async fn pick_cache_dir(
+    window: Window,
+    state: State<'_, AppState>,
+) -> AppResult<Option<String>> {
+    let current = state.proxy.cache_stats()?.cache_dir;
+    let owner_hwnd = window.hwnd().ok().map(|handle| handle.0 as isize);
+    let picked = tokio::task::spawn_blocking(move || pick_folder(&current, owner_hwnd))
+        .await
+        .map_err(|error| crate::AppError::CacheDir(format!("选择目录失败：{error}")))?;
+    picked.map_err(crate::AppError::CacheDir)
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+pub async fn pick_cache_dir() -> AppResult<Option<String>> {
+    Ok(None)
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub fn open_cache_dir(state: State<'_, AppState>) -> AppResult<()> {
+    let dir = state.proxy.cache_stats()?.cache_dir;
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| crate::AppError::CacheDir(format!("无法创建缓存目录：{error}")))?;
+    std::process::Command::new("explorer.exe")
+        .arg(&dir)
+        .spawn()
+        .map_err(|error| crate::AppError::CacheDir(format!("打开缓存目录失败：{error}")))?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+pub fn open_cache_dir() -> AppResult<()> {
+    Ok(())
 }
 
 #[tauri::command]

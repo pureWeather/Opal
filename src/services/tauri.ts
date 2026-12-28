@@ -77,6 +77,14 @@ export const getSettings = () => invoke<Settings>('get_settings');
 export const updateSettings = (settings: Settings) => invoke<Settings>('update_settings', { settings });
 export const getCacheStats = () => invoke<CacheStats>('get_cache_stats');
 export const clearCache = () => invoke<void>('clear_cache');
+export const pickCacheDir = (): Promise<string | null> =>
+  isTauri() ? invoke<string | null>('pick_cache_dir') : Promise.resolve(null);
+export const setCacheDir = (path: string | null): Promise<CacheStats> =>
+  isTauri()
+    ? invoke<CacheStats>('set_cache_dir', { path })
+    : Promise.reject(new Error('仅桌面端支持更改缓存目录'));
+export const openCacheDir = (): Promise<void> =>
+  isTauri() ? invoke<void>('open_cache_dir') : Promise.resolve();
 export const exportBackup = (includeCookies = false) => invoke<string>('export_backup', { includeCookies });
 export const importBackup = (json: string, includeCookies = false) =>
   invoke<void>('import_backup', { json, includeCookies });

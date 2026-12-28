@@ -183,6 +183,32 @@
   font-weight: 680;
 }
 
+/* ============ 歌词顶部词曲/制作人信息 ============ */
+.lyric-credits {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 0 20px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lyric-credit-item {
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.56);
+  letter-spacing: 0.01em;
+}
+
+@media (max-width: 767.98px) {
+  .lyric-credits {
+    align-items: inherit;
+    gap: 4px;
+    padding: 8px 0 18px;
+  }
+}
+
 .imm-queue-pane {
   display: flex;
   flex-direction: column;

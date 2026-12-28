@@ -11,7 +11,7 @@ use provider_core::{
     AudioQuality, AuthAccount, CommentPage, CommentSort, HomeFeed, LyricDocument, MusicProvider,
     Platform, Playlist, ProviderError, ProviderSession, QrLoginSession, QrLoginStatus, SearchResult,
     StreamInfo, Track,
-    lyrics::{merge_translation, parse_lrc, parse_yrc},
+    lyrics::{merge_credits, merge_translation, parse_lrc, parse_yrc},
 };
 use qrcode::QrCode;
 use reqwest::{Client, Response, header};
@@ -531,10 +531,13 @@ impl MusicProvider for NeteaseProvider {
         let yrc = line(&["yrc", "lyric"]);
         let lrc = line(&["lrc", "lyric"]);
         let mut document = if !yrc.trim().is_empty() {
-            let parsed = parse_yrc(&yrc);
+            let mut parsed = parse_yrc(&yrc);
             if parsed.lines.is_empty() {
                 parse_lrc(&lrc)
             } else {
+                if !lrc.trim().is_empty() {
+                    merge_credits(&mut parsed, &parse_lrc(&lrc));
+                }
                 parsed
             }
         } else {

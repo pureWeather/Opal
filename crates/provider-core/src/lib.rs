@@ -125,6 +125,8 @@ pub struct LyricDocument {
     pub lines: Vec<LyricLine>,
     pub has_word_timing: bool,
     pub has_translation: bool,
+    #[serde(default)]
+    pub credits: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

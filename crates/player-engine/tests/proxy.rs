@@ -328,3 +328,41 @@ async fn initial_open_range_206_caches_full_file_on_disk() -> TestResult {
     assert_eq!(app.requests.lock().len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn switching_cache_dir_migrates_files_and_resets_to_default() -> TestResult {
+    let app = Fixture::start().await;
+    let url = app.url("migrate-me");
+    app.fetch(&url).await;
+    let default_dir = app.dir.path().join("audio_cache");
+    let files = app.files();
+    assert_eq!(files.len(), 1);
+    let name = files[0].file_name().unwrap().to_owned();
+    let stats = app.proxy.cache_stats()?;
+    assert_eq!(std::path::PathBuf::from(&stats.cache_dir), default_dir);
+    assert!(!stats.is_custom_dir);
+    assert_eq!(app.store.settings()?.cache_dir, None);
+
+    let custom = tempfile::tempdir()?;
+    let custom_dir = custom.path().join("custom-cache");
+    let stats = app.proxy.set_cache_dir(Some(custom_dir.clone())).await?;
+    assert!(stats.is_custom_dir);
+    assert_eq!(std::path::PathBuf::from(&stats.cache_dir), custom_dir);
+    assert!(custom_dir.join(&name).exists());
+    assert!(!default_dir.join(&name).exists());
+    assert_eq!(
+        app.store.settings()?.cache_dir,
+        Some(custom_dir.to_string_lossy().into_owned())
+    );
+    let hits = app.requests.lock().len();
+    app.fetch(&url).await;
+    assert_eq!(app.requests.lock().len(), hits);
+
+    let stats = app.proxy.set_cache_dir(None).await?;
+    assert!(!stats.is_custom_dir);
+    assert_eq!(std::path::PathBuf::from(&stats.cache_dir), default_dir);
+    assert!(default_dir.join(&name).exists());
+    assert!(!custom_dir.join(&name).exists());
+    assert_eq!(app.store.settings()?.cache_dir, None);
+    Ok(())
+}

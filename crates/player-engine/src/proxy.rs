@@ -28,7 +28,7 @@ use tokio::{fs::File, io::AsyncWriteExt, net::TcpListener, sync::Mutex, task::Jo
 use tower_http::services::ServeFile;
 use uuid::Uuid;
 
-use crate::{EngineError, Result, Store, store::CacheEntry};
+use crate::{CacheStats, EngineError, Result, Store, store::CacheEntry};
 
 pub struct StreamProxy {
     port: u16,
@@ -40,7 +40,8 @@ struct Inner {
     token: String,
     streams: RwLock<HashMap<String, StreamInfo>>,
     client: reqwest::Client,
-    dir: PathBuf,
+    default_dir: PathBuf,
+    dir: RwLock<PathBuf>,
     store: Store,
     // 只串行化打开、提交和淘汰；网络和音频流不持锁。
     cache_lock: Mutex<()>,
@@ -48,8 +49,15 @@ struct Inner {
 
 impl StreamProxy {
     pub async fn start(app_data: impl AsRef<Path>, store: Store) -> Result<Self> {
-        let dir = app_data.as_ref().join("audio_cache");
-        tokio::fs::create_dir_all(&dir).await?;
+        let default_dir = app_data.as_ref().join("audio_cache");
+        tokio::fs::create_dir_all(&default_dir).await?;
+        let dir = match store.settings()?.cache_dir.filter(|path| !path.trim().is_empty()) {
+            Some(custom) => match std::fs::create_dir_all(&custom) {
+                Ok(()) => PathBuf::from(custom),
+                Err(_) => default_dir.clone(),
+            },
+            None => default_dir.clone(),
+        };
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(EngineError::Listen)?;
@@ -58,7 +66,8 @@ impl StreamProxy {
             token: Uuid::new_v4().simple().to_string(),
             streams: RwLock::default(),
             client: reqwest::Client::builder().gzip(false).build()?,
-            dir,
+            default_dir,
+            dir: RwLock::new(dir),
             store,
             cache_lock: Mutex::new(()),
         });
@@ -109,6 +118,70 @@ impl StreamProxy {
         let _guard = self.inner.cache_lock.lock().await;
         self.inner.evict(0).await
     }
+
+    pub fn cache_stats(&self) -> Result<CacheStats> {
+        let cur = self.inner.current_dir();
+        let mut stats = self.inner.store.cache_stats()?;
+        stats.cache_dir = cur.to_string_lossy().into_owned();
+        stats.is_custom_dir = cur != self.inner.default_dir;
+        Ok(stats)
+    }
+
+    pub async fn set_cache_dir(&self, custom: Option<PathBuf>) -> Result<CacheStats> {
+        let _guard = self.inner.cache_lock.lock().await;
+        let target = match custom {
+            Some(path) if !path.to_string_lossy().trim().is_empty() => path,
+            _ => self.inner.default_dir.clone(),
+        };
+        let old_dir = self.inner.current_dir();
+        if target == old_dir {
+            self.save_cache_dir(&target)?;
+            return self.cache_stats();
+        }
+        tokio::fs::create_dir_all(&target).await.map_err(|error| {
+            io::Error::new(error.kind(), format!("无法创建缓存目录：{error}"))
+        })?;
+        tempfile::Builder::new()
+            .prefix(".opal-write-test")
+            .tempfile_in(&target)
+            .map_err(|error| io::Error::new(error.kind(), format!("缓存目录不可写：{error}")))?;
+        for entry in self.inner.store.cache_lru()? {
+            let src = old_dir.join(&entry.file_name);
+            let dst = target.join(&entry.file_name);
+            match tokio::fs::rename(&src, &dst).await {
+                Ok(()) => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) if is_cross_device(&error) => {
+                    tokio::fs::copy(&src, &dst).await?;
+                    tokio::fs::remove_file(&src).await?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        *self.inner.dir.write() = target.clone();
+        self.save_cache_dir(&target)?;
+        self.cache_stats()
+    }
+
+    fn save_cache_dir(&self, target: &Path) -> Result<()> {
+        let mut settings = self.inner.store.settings()?;
+        settings.cache_dir = (target != self.inner.default_dir.as_path())
+            .then(|| target.to_string_lossy().into_owned());
+        self.inner.store.save_settings(&settings)?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn is_cross_device(error: &io::Error) -> bool {
+    // ERROR_NOT_SAME_DEVICE
+    error.raw_os_error() == Some(17)
+}
+
+#[cfg(not(windows))]
+fn is_cross_device(error: &io::Error) -> bool {
+    // EXDEV
+    error.raw_os_error() == Some(18)
 }
 
 impl Drop for StreamProxy {
@@ -122,10 +195,14 @@ impl Inner {
         Ok(u64::from(self.store.settings()?.cache_limit_mb) * 1024 * 1024)
     }
 
+    fn current_dir(&self) -> PathBuf {
+        self.dir.read().clone()
+    }
+
     fn file(&self, name: &str) -> Result<PathBuf> {
         let id = Uuid::parse_str(name)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "缓存文件名无效"))?;
-        Ok(self.dir.join(id.simple().to_string()))
+        Ok(self.current_dir().join(id.simple().to_string()))
     }
 
     async fn evict(&self, limit: u64) -> Result<()> {
@@ -177,7 +254,15 @@ impl Inner {
             return Ok(());
         }
         let path = self.file(&entry.file_name)?;
-        temp.persist(&path).map_err(io::Error::from)?;
+        match temp.persist(&path) {
+            Ok(()) => (),
+            Err(error) if is_cross_device(&error.error) => {
+                let source = error.path;
+                tokio::fs::copy(&source, &path).await?;
+                tokio::fs::remove_file(&source).await?;
+            }
+            Err(error) => return Err(error.error.into()),
+        }
         if let Err(error) = self.store.save_cache(&entry) {
             tokio::fs::remove_file(path).await?;
             return Err(error);
@@ -266,7 +351,8 @@ fn cache_stream(
         let length = expected_len.or_else(|| upstream.content_length());
         let content_type = upstream.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok())
             .unwrap_or("application/octet-stream").to_owned();
-        let (file, temp) = tempfile::Builder::new().suffix(".tmp").tempfile_in(&inner.dir)?.into_parts();
+        let dir = inner.current_dir();
+        let (file, temp) = tempfile::Builder::new().suffix(".tmp").tempfile_in(&dir)?.into_parts();
         let mut file = File::from_std(file);
         let mut size_bytes = 0;
         // 已知长度时，发送最后一块后客户端可能直接断开，须在此之前完成落盘。

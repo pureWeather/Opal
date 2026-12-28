@@ -20,6 +20,8 @@ pub struct Settings {
     pub reduced_motion: bool,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub cache_dir: Option<String>,
 }
 
 impl Default for Settings {
@@ -30,6 +32,7 @@ impl Default for Settings {
             volume: 0.8,
             reduced_motion: false,
             minimize_to_tray: true,
+            cache_dir: None,
         }
     }
 }
@@ -49,6 +52,10 @@ pub struct CacheStats {
     pub entry_count: u64,
     pub size_bytes: u64,
     pub cache_limit_mb: u32,
+    #[serde(default)]
+    pub cache_dir: String,
+    #[serde(default)]
+    pub is_custom_dir: bool,
 }
 
 pub(crate) struct CacheEntry {
@@ -268,6 +275,8 @@ impl Store {
             entry_count,
             size_bytes,
             cache_limit_mb: settings(&db)?.cache_limit_mb,
+            cache_dir: String::new(),
+            is_custom_dir: false,
         })
     }
 

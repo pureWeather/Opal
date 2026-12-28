@@ -3,13 +3,16 @@ import { Download } from 'lucide-react';
 import * as api from '../services/tauri';
 import { useApp } from '../state/store';
 import type { CacheStats } from '../types/music';
+import { useIsMobile } from '../hooks/useMediaQuery';
 import { BackButton } from './BackButton';
 import { formatBytes } from '../utils/format';
 
 export function CachePage() {
   const app = useApp();
+  const isMobile = useIsMobile();
   const [stats, setStats] = useState<CacheStats | null>(null);
   const [busy, setBusy] = useState(false);
+  const [migrating, setMigrating] = useState(false);
 
   const load = useCallback(() => {
     api.getCacheStats().then(setStats, () => setStats(null));
@@ -34,6 +37,51 @@ export function CachePage() {
     );
   };
 
+  const formatErr = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+  const changeDir = () => {
+    api.pickCacheDir().then(
+      (picked) => {
+        if (!picked) return;
+        setMigrating(true);
+        api.setCacheDir(picked).then(
+          (next) => {
+            setMigrating(false);
+            setStats(next);
+            app.reloadFromStore();
+            app.showToast('缓存目录已更新');
+          },
+          (err) => {
+            setMigrating(false);
+            app.showToast(`迁移失败：${formatErr(err)}`);
+          },
+        );
+      },
+      () => app.showToast('选择目录失败'),
+    );
+  };
+
+  const resetDir = () => {
+    setMigrating(true);
+    api.setCacheDir(null).then(
+      (next) => {
+        setMigrating(false);
+        setStats(next);
+        app.reloadFromStore();
+        app.showToast('已恢复默认目录');
+      },
+      (err) => {
+        setMigrating(false);
+        app.showToast(`恢复失败：${formatErr(err)}`);
+      },
+    );
+  };
+
+  const openDir = () => {
+    api.openCacheDir().catch((err) => app.showToast(`打开目录失败：${formatErr(err)}`));
+  };
+
+  const locked = busy || migrating;
   const limit = app.settings.cacheLimitMb;
 
   return (
@@ -70,7 +118,31 @@ export function CachePage() {
         />
       </div>
 
-      <button type="button" className="pill-btn ghost cache-clear" disabled={busy} onClick={clearAll}>
+      {!isMobile && (
+        <div className="cache-dir-card">
+          <div className="cache-dir-head">
+            <span className="cache-label">缓存目录</span>
+            <div className="cache-dir-actions">
+              <button type="button" className="pill-btn ghost sm" disabled={locked} onClick={openDir}>
+                打开目录
+              </button>
+              <button type="button" className="pill-btn ghost sm" disabled={locked} onClick={changeDir}>
+                {migrating ? '迁移中...' : '更改目录'}
+              </button>
+              {stats?.isCustomDir && (
+                <button type="button" className="pill-btn ghost sm" disabled={locked} onClick={resetDir}>
+                  恢复默认
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="cache-dir-path" title={stats?.cacheDir ?? ''}>
+            {stats?.cacheDir || '—'}
+          </div>
+        </div>
+      )}
+
+      <button type="button" className="pill-btn ghost cache-clear" disabled={locked} onClick={clearAll}>
         清空缓存
       </button>
       {stats && stats.entryCount === 0 && (

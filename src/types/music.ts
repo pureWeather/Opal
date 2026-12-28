@@ -69,6 +69,7 @@ export interface LyricLine {
 }
 
 export interface LyricDocument {
+  credits?: string[];
   lines: LyricLine[];
   hasWordTiming: boolean;
   hasTranslation: boolean;
@@ -125,6 +126,7 @@ export interface QueueState {
 export interface Settings {
   preferredQuality: AudioQuality;
   cacheLimitMb: number;
+  cacheDir?: string | null;
   volume: number;
   reducedMotion: boolean;
   minimizeToTray: boolean;
@@ -134,6 +136,8 @@ export interface CacheStats {
   entryCount: number;
   sizeBytes: number;
   cacheLimitMb: number;
+  cacheDir: string;
+  isCustomDir: boolean;
 }
 
 export interface SavedAccount {
