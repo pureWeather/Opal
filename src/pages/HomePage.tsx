@@ -161,7 +161,14 @@ function DesktopHome() {
               </div>
               <div className="listen-grid">
                 {visible.map((track: Track, i) => (
-                  <div key={`${track.id}-${i}`} className="listen-item">
+                  <div
+                    key={`${track.id}-${i}`}
+                    className="listen-item"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      app.openTrackMenu(track, e.clientX, e.clientY, () => app.playTrack(track, listeners));
+                    }}
+                  >
                     <button
                       type="button"
                       className="listen-press"

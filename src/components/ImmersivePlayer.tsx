@@ -4,6 +4,7 @@ import {
   Heart,
   ListMusic,
   ListPlus,
+  MessageSquare,
   Pause,
   Play,
   SkipBack,
@@ -429,6 +430,16 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
                 onClick={() => setRightTab((v) => (v === 'lyrics' ? 'queue' : 'lyrics'))}
               >
                 <ListMusic size={15} />
+              </button>
+              <button
+                type="button"
+                className={`imm-tool-btn${app.commentsTrack?.id === resolved.id ? ' on' : ''}`}
+                aria-label="查看评论"
+                aria-pressed={app.commentsTrack?.id === resolved.id}
+                title="查看评论"
+                onClick={() => app.openComments(resolved)}
+              >
+                <MessageSquare size={15} />
               </button>
             </div>
           </section>

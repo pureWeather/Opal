@@ -162,3 +162,30 @@ export interface PlaybackPayload {
   format: string;
   bitrateKbps: number;
 }
+
+export type CommentSort = 'hot' | 'latest';
+
+export interface RepliedComment {
+  userName: string;
+  content: string;
+}
+
+export interface CommentItem {
+  id: string;
+  userName: string;
+  avatarUrl: string | null;
+  content: string;
+  timeMs: number;
+  timeText: string | null;
+  likedCount: number;
+  replyCount: number;
+  location: string | null;
+  replied: RepliedComment | null;
+}
+
+export interface CommentPage {
+  total: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+  items: CommentItem[];
+}

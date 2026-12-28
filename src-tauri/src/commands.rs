@@ -1,7 +1,7 @@
 use player_engine::{CacheStats, QueueState, Settings, matcher::rank_candidates};
 use provider_core::{
-    AudioQuality, AuthAccount, FallbackMatch, HomeFeed, LyricDocument, Platform, Playlist,
-    QrLoginSession, QrLoginStatus, SearchResult, Track,
+    AudioQuality, AuthAccount, CommentPage, CommentSort, FallbackMatch, HomeFeed, LyricDocument,
+    Platform, Playlist, QrLoginSession, QrLoginStatus, SearchResult, Track,
 };
 use tauri::{AppHandle, State};
 #[cfg(target_os = "android")]
@@ -113,6 +113,44 @@ pub async fn get_lyrics(
     raw_id: String,
 ) -> AppResult<LyricDocument> {
     Ok(state.provider(platform).lyrics(&raw_id).await?)
+}
+
+#[tauri::command]
+pub async fn get_comments(
+    state: State<'_, AppState>,
+    platform: Platform,
+    raw_id: String,
+    sort: CommentSort,
+    page: u32,
+    page_size: u32,
+    cursor: Option<String>,
+) -> AppResult<CommentPage> {
+    Ok(state
+        .provider(platform)
+        .comments(&raw_id, sort, page, page_size, cursor.as_deref())
+        .await?)
+}
+
+#[tauri::command]
+pub async fn get_comment_replies(
+    state: State<'_, AppState>,
+    platform: Platform,
+    raw_id: String,
+    root_comment_id: String,
+    page: u32,
+    page_size: u32,
+    cursor: Option<String>,
+) -> AppResult<CommentPage> {
+    Ok(state
+        .provider(platform)
+        .comment_replies(
+            &raw_id,
+            &root_comment_id,
+            page,
+            page_size,
+            cursor.as_deref(),
+        )
+        .await?)
 }
 
 #[tauri::command]

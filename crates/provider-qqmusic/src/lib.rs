@@ -9,9 +9,9 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::{STANDARD, STANDARD_NO_PAD}};
 use parking_lot::RwLock;
 use provider_core::{
-    AudioQuality, AuthAccount, HomeFeed, LyricDocument, MusicProvider, Platform, Playlist,
-    ProviderError, ProviderSession, QrLoginSession, QrLoginStatus, SearchResult, StreamInfo,
-    Track,
+    AudioQuality, AuthAccount, CommentPage, CommentSort, HomeFeed, LyricDocument, MusicProvider,
+    Platform, Playlist, ProviderError, ProviderSession, QrLoginSession, QrLoginStatus, SearchResult,
+    StreamInfo, Track,
 };
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -29,6 +29,7 @@ pub struct QqMusicProvider {
     client: Client,
     next_request: Mutex<Instant>,
     session: RwLock<ProviderSession>,
+    song_id_cache: RwLock<HashMap<String, String>>,
 }
 
 impl QqMusicProvider {
@@ -40,6 +41,7 @@ impl QqMusicProvider {
             client,
             next_request: Mutex::new(Instant::now()),
             session: RwLock::default(),
+            song_id_cache: RwLock::new(HashMap::new()),
         })
     }
 
@@ -99,6 +101,41 @@ impl QqMusicProvider {
         let key = crypto::extract_music_key(cookie);
         let body = rpc::build_body(&uin, key.as_deref(), requests);
         self.send(cookie, &body).await
+    }
+
+    async fn resolve_numeric_song_id(&self, raw_id: &str) -> Result<String, ProviderError> {
+        if !raw_id.is_empty() && raw_id.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(raw_id.to_owned());
+        }
+        if let Some(cached) = self.song_id_cache.read().get(raw_id).cloned() {
+            return Ok(cached);
+        }
+        let resp = self
+            .call(
+                &self.optional_cookie(),
+                &[(
+                    "songinfo",
+                    "music.pf_song_detail_svr",
+                    "get_song_detail_yqq",
+                    json!({ "song_mid": raw_id }),
+                )],
+            )
+            .await?;
+        let song_id = rpc::response_data(&resp, "songinfo")
+            .and_then(|data| data.get("track_info"))
+            .and_then(|track| track.get("id"))
+            .and_then(|id| match id {
+                Value::String(s) if !s.is_empty() => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .ok_or(ProviderError::Parse)?;
+        let mut cache = self.song_id_cache.write();
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(raw_id.to_owned(), song_id.clone());
+        Ok(song_id)
     }
 }
 
@@ -645,6 +682,88 @@ impl MusicProvider for QqMusicProvider {
             }
         }
         Err(ProviderError::Unavailable)
+    }
+
+    async fn comments(
+        &self,
+        raw_id: &str,
+        sort: CommentSort,
+        page: u32,
+        page_size: u32,
+        cursor: Option<&str>,
+    ) -> Result<CommentPage, ProviderError> {
+        let song_id = self.resolve_numeric_song_id(raw_id).await?;
+        let page_num = page.saturating_sub(1);
+        let size = page_size.clamp(1, 50);
+        let last_seq = cursor.unwrap_or("");
+        let (method, param) = match sort {
+            CommentSort::Hot => (
+                "GetHotCommentList",
+                json!({
+                    "BizType": 1,
+                    "BizId": song_id,
+                    "LastCommentSeqNo": last_seq,
+                    "PageSize": size,
+                    "PageNum": page_num,
+                    "HotType": 1,
+                    "WithAirborne": 1,
+                }),
+            ),
+            CommentSort::Latest => (
+                "GetNewCommentList",
+                json!({
+                    "BizType": 1,
+                    "BizId": song_id,
+                    "LastCommentSeqNo": last_seq,
+                    "PageSize": size,
+                    "PageNum": page_num,
+                    "HashTagID": "",
+                }),
+            ),
+        };
+        let resp = self
+            .call(
+                &self.optional_cookie(),
+                &[("cmt", "music.globalComment.CommentRead", method, param)],
+            )
+            .await?;
+        let data = rpc::response_data(&resp, "cmt").ok_or(ProviderError::Parse)?;
+        Ok(parse::comment_page(data, page_num, size, unescape_entities))
+    }
+
+    async fn comment_replies(
+        &self,
+        raw_id: &str,
+        root_comment_id: &str,
+        page: u32,
+        page_size: u32,
+        cursor: Option<&str>,
+    ) -> Result<CommentPage, ProviderError> {
+        let song_id = self.resolve_numeric_song_id(raw_id).await?;
+        let page_num = page.saturating_sub(1);
+        let size = page_size.clamp(1, 50);
+        let last_seq = cursor.unwrap_or("");
+        let resp = self
+            .call(
+                &self.optional_cookie(),
+                &[("sub", "music.globalComment.CommentRead", "GetReplyCommentList", json!({
+                    "BizType": 1,
+                    "BizId": song_id,
+                    "RootCmId": root_comment_id,
+                    "LastCommentSeqNo": last_seq,
+                    "PageSize": size,
+                    "PageNum": page_num,
+                }))],
+            )
+            .await?;
+        let data = rpc::response_data(&resp, "sub").ok_or(ProviderError::Parse)?;
+        Ok(parse::reply_page(
+            data,
+            root_comment_id,
+            page_num,
+            size,
+            unescape_entities,
+        ))
     }
 }
 

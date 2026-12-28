@@ -1,5 +1,6 @@
-import { Heart, ListPlus } from 'lucide-react';
+import { Heart, ListPlus, MessageSquare } from 'lucide-react';
 import type { Track } from '../types/music';
+import { useApp } from '../state/store';
 import { Cover, PlatformDot } from './Cover';
 import { artistNames, formatTime } from '../utils/format';
 
@@ -14,8 +15,15 @@ interface Props {
 }
 
 export function TrackRow({ track, index, active, liked, onPlay, onNext, onLike }: Props) {
+  const app = useApp();
   return (
-    <li className={`track-row${active ? ' active' : ''}`}>
+    <li
+      className={`track-row${active ? ' active' : ''}`}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        app.openTrackMenu(track, e.clientX, e.clientY, () => onPlay(track));
+      }}
+    >
       <span className="track-idx tnum">{index}</span>
       <button type="button" className="track-press" onClick={() => onPlay(track)}>
         <Cover url={track.coverUrl} className="track-cover" iconSize={16} />
@@ -45,6 +53,15 @@ export function TrackRow({ track, index, active, liked, onPlay, onNext, onLike }
           onClick={() => onLike(track)}
         >
           <Heart size={15} className={liked ? 'liked' : ''} />
+        </button>
+        <button
+          type="button"
+          className="icon-btn sm"
+          aria-label="查看评论"
+          title="查看评论"
+          onClick={() => app.openComments(track)}
+        >
+          <MessageSquare size={15} />
         </button>
       </div>
     </li>

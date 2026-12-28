@@ -8,8 +8,9 @@ use std::{collections::HashMap, time::Duration};
 use async_trait::async_trait;
 use parking_lot::RwLock;
 use provider_core::{
-    AudioQuality, AuthAccount, HomeFeed, LyricDocument, MusicProvider, Platform, Playlist,
-    ProviderError, ProviderSession, QrLoginSession, QrLoginStatus, SearchResult, StreamInfo, Track,
+    AudioQuality, AuthAccount, CommentPage, CommentSort, HomeFeed, LyricDocument, MusicProvider,
+    Platform, Playlist, ProviderError, ProviderSession, QrLoginSession, QrLoginStatus, SearchResult,
+    StreamInfo, Track,
     lyrics::{merge_translation, parse_lrc, parse_yrc},
 };
 use qrcode::QrCode;
@@ -598,6 +599,70 @@ impl MusicProvider for NeteaseProvider {
                 .and_then(Value::as_u64)
                 .map(|seconds| seconds * 1000),
         })
+    }
+
+    async fn comments(
+        &self,
+        raw_id: &str,
+        sort: CommentSort,
+        page: u32,
+        page_size: u32,
+        cursor: Option<&str>,
+    ) -> Result<CommentPage, ProviderError> {
+        let cookie = self.cookie();
+        let sort_type = match sort {
+            CommentSort::Hot => 2,
+            CommentSort::Latest => 3,
+        };
+        let response = self
+            .post_eapi_raw(
+                "/api/v2/resource/comments",
+                json!({
+                    "threadId": format!("R_SO_4_{raw_id}"),
+                    "pageNo": page.max(1),
+                    "pageSize": page_size.clamp(1, 50),
+                    "sortType": sort_type,
+                    "cursor": cursor.unwrap_or("-1"),
+                    "showInner": true,
+                }),
+                &cookie,
+            )
+            .await?;
+        let body: Value = response.json().await.map_err(|_| ProviderError::Parse)?;
+        check_code(&body)?;
+        let data = body.get("data").ok_or(ProviderError::Parse)?;
+        Ok(parse::comment_page(data))
+    }
+
+    async fn comment_replies(
+        &self,
+        raw_id: &str,
+        root_comment_id: &str,
+        _page: u32,
+        page_size: u32,
+        cursor: Option<&str>,
+    ) -> Result<CommentPage, ProviderError> {
+        let parent_id: i64 = root_comment_id
+            .parse()
+            .map_err(|_| ProviderError::Parse)?;
+        let time_cursor: i64 = cursor.and_then(|c| c.parse().ok()).unwrap_or(-1);
+        let cookie = self.cookie();
+        let response = self
+            .post_eapi_raw(
+                "/api/resource/comment/floor/get",
+                json!({
+                    "parentCommentId": parent_id,
+                    "threadId": format!("R_SO_4_{raw_id}"),
+                    "time": time_cursor,
+                    "limit": page_size.clamp(1, 50),
+                }),
+                &cookie,
+            )
+            .await?;
+        let body: Value = response.json().await.map_err(|_| ProviderError::Parse)?;
+        check_code(&body)?;
+        let data = body.get("data").ok_or(ProviderError::Parse)?;
+        Ok(parse::floor_page(data, parent_id))
     }
 }
 

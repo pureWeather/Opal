@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type {
-  AudioQuality, AuthAccount, CacheStats, FallbackMatch, HomeFeed, LyricDocument,
+  AudioQuality, AuthAccount, CacheStats, CommentPage, CommentSort, FallbackMatch, HomeFeed, LyricDocument,
   Platform, PlaybackPayload, Playlist, QrLoginSession, QrLoginStatus, QueueState,
   SearchResult, Settings, Track,
 } from '../types/music';
@@ -23,6 +23,32 @@ export const searchMusic = (platform: Platform, keyword: string, limit = 30, off
   invoke<SearchResult>('search_music', { platform, keyword, limit, offset });
 export const getLyrics = (platform: Platform, rawId: string) =>
   invoke<LyricDocument>('get_lyrics', { platform, rawId });
+
+export const getComments = (
+  platform: Platform,
+  rawId: string,
+  sort: CommentSort = 'hot',
+  page = 1,
+  pageSize = 20,
+  cursor: string | null = null,
+) => invoke<CommentPage>('get_comments', { platform, rawId, sort, page, pageSize, cursor });
+
+export const getCommentReplies = (
+  platform: Platform,
+  rawId: string,
+  rootCommentId: string,
+  page = 1,
+  pageSize = 15,
+  cursor: string | null = null,
+) =>
+  invoke<CommentPage>('get_comment_replies', {
+    platform,
+    rawId,
+    rootCommentId,
+    page,
+    pageSize,
+    cursor,
+  });
 
 export const prepareTrackPlayback = (track: Track, quality: AudioQuality) =>
   invoke<PlaybackPayload>('prepare_track_playback', { track, quality });

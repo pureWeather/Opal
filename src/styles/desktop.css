@@ -1985,6 +1985,22 @@ input[type='range']::-moz-range-thumb {
   margin-top: 22px;
 }
 
+/* ============ 桌面端评论抽屉（右侧悬浮液态玻璃） ============ */
+@media (min-width: 768px) {
+  .cmt-drawer {
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: min(436px, calc(100vw - 24px));
+    border-radius: 22px;
+    animation: cmt-drawer-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .cmt-handle {
+    display: none;
+  }
+}
+
 /* ============ 减弱动效降级 ============ */
 @media (prefers-reduced-motion: reduce) {
   .queue-row,

@@ -1,4 +1,6 @@
-use provider_core::{Album, Artist, Playlist, Platform, Track};
+use provider_core::{
+    Album, Artist, CommentItem, CommentPage, Platform, Playlist, RepliedComment, Track,
+};
 use serde_json::Value;
 
 fn https_url(url: String) -> String {
@@ -403,6 +405,114 @@ pub(crate) fn parse_profile(data: &Value, uin: &str) -> (String, Option<String>,
     (nickname, avatar, vip_label)
 }
 
+fn comment_user_name(value: &Value) -> String {
+    first_string(value, &["Nick"]).unwrap_or_else(|| "QQ音乐用户".to_owned())
+}
+
+fn parse_comment_list(
+    data: &Value,
+    page_num: u32,
+    size: u32,
+    root_comment_id: Option<&str>,
+    unescape: fn(&str) -> String,
+) -> CommentPage {
+    let list = data.get("CommentList");
+    let total = list
+        .and_then(|node| node.get("Total"))
+        .and_then(to_u64)
+        .unwrap_or(0);
+    let comments = list
+        .and_then(|node| node.get("Comments"))
+        .and_then(Value::as_array);
+
+    let items: Vec<CommentItem> = comments
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let replied = item
+                .get("RepliedComments")
+                .and_then(Value::as_array)
+                .and_then(|replies| replies.first())
+                .and_then(|reply| {
+                    if let Some(root_id) = root_comment_id {
+                        let replied_to = reply
+                            .get("CmId")
+                            .and_then(scalar_string);
+                        if replied_to.as_deref() == Some(root_id) {
+                            return None;
+                        }
+                    }
+                    let content = unescape(
+                        reply
+                            .get("Content")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default(),
+                    );
+                    if content.is_empty() {
+                        return None;
+                    }
+                    Some(RepliedComment {
+                        user_name: comment_user_name(reply),
+                        content,
+                    })
+                });
+            CommentItem {
+                id: first_string(item, &["CmId"]).unwrap_or_default(),
+                user_name: comment_user_name(item),
+                avatar_url: first_string(item, &["Avatar"]).map(https_url),
+                content: unescape(
+                    item.get("Content")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                ),
+                time_ms: first_u64(item, &["PubTime"]).unwrap_or(0).saturating_mul(1000),
+                time_text: None,
+                liked_count: first_u64(item, &["PraiseNum"]).unwrap_or(0),
+                reply_count: first_u64(item, &["ReplyCnt"]).unwrap_or(0),
+                location: item
+                    .get("Location")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+                replied,
+            }
+        })
+        .collect();
+
+    let next_cursor = comments
+        .and_then(|items| items.last())
+        .and_then(|last| first_string(last, &["SeqNo"]));
+    let fetched = u64::from(page_num) * u64::from(size) + items.len() as u64;
+    let has_more = !items.is_empty() && next_cursor.is_some() && fetched < total;
+
+    CommentPage {
+        total,
+        has_more,
+        next_cursor,
+        items,
+    }
+}
+
+pub(crate) fn comment_page(
+    data: &Value,
+    page_num: u32,
+    size: u32,
+    unescape: fn(&str) -> String,
+) -> CommentPage {
+    parse_comment_list(data, page_num, size, None, unescape)
+}
+
+pub(crate) fn reply_page(
+    data: &Value,
+    root_comment_id: &str,
+    page_num: u32,
+    size: u32,
+    unescape: fn(&str) -> String,
+) -> CommentPage {
+    parse_comment_list(data, page_num, size, Some(root_comment_id), unescape)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,5 +609,128 @@ mod tests {
         assert_eq!(nick, "QQ用户 10001");
         assert_eq!(avatar, None);
         assert_eq!(vip, None);
+    }
+
+    fn unescape_test(text: &str) -> String {
+        text.replace("&#39;", "'").replace("&amp;", "&")
+    }
+
+    #[test]
+    fn parses_comment_page_and_pagination_cursor() {
+        let data = json!({
+            "CommentList": {
+                "Total": 100,
+                "Comments": [
+                    {
+                        "CmId": 7001,
+                        "SeqNo": "seq-a",
+                        "Nick": "听歌人",
+                        "Avatar": "http://q.qlogo.cn/face1.jpg",
+                        "Content": "It&#39;s good &amp; nice",
+                        "PubTime": 1_710_000_000_u64,
+                        "PraiseNum": 12,
+                        "ReplyCnt": 3,
+                        "Location": " 广东 ",
+                        "RepliedComments": [
+                            {"CmId": "6000", "Nick": "原主", "Content": "原话 &#39;引用&#39;"}
+                        ]
+                    },
+                    {
+                        "CmId": "7002",
+                        "SeqNo": "seq-b",
+                        "Nick": "",
+                        "Avatar": "",
+                        "Content": "第二条",
+                        "PubTime": 1_710_000_100_u64,
+                        "PraiseNum": 0,
+                        "ReplyCnt": 0,
+                        "Location": "",
+                        "RepliedComments": [{"CmId": "1", "Nick": "甲", "Content": ""}]
+                    }
+                ]
+            }
+        });
+        let page = comment_page(&data, 0, 20, unescape_test);
+        assert_eq!(page.total, 100);
+        assert!(page.has_more);
+        assert_eq!(page.next_cursor.as_deref(), Some("seq-b"));
+        assert_eq!(page.items.len(), 2);
+
+        let first = &page.items[0];
+        assert_eq!(first.id, "7001");
+        assert_eq!(first.user_name, "听歌人");
+        assert_eq!(first.avatar_url.as_deref(), Some("https://q.qlogo.cn/face1.jpg"));
+        assert_eq!(first.content, "It's good & nice");
+        assert_eq!(first.time_ms, 1_710_000_000_000);
+        assert_eq!(first.time_text, None);
+        assert_eq!(first.liked_count, 12);
+        assert_eq!(first.reply_count, 3);
+        assert_eq!(first.location.as_deref(), Some("广东"));
+        let replied = first.replied.as_ref().expect("引用评论");
+        assert_eq!(replied.user_name, "原主");
+        assert_eq!(replied.content, "原话 '引用'");
+
+        let second = &page.items[1];
+        assert_eq!(second.id, "7002");
+        assert_eq!(second.user_name, "QQ音乐用户");
+        assert_eq!(second.avatar_url, None);
+        assert_eq!(second.location, None);
+        assert!(second.replied.is_none());
+
+        // 末页：已拉取数量达到 Total 时 has_more 为 false（5 * 20 + 2 >= 100）
+        let last_page = comment_page(&data, 5, 20, unescape_test);
+        assert!(!last_page.has_more);
+        // 空列表不继续翻页
+        let empty = comment_page(&json!({"CommentList": {"Total": 50, "Comments": []}}), 0, 20, unescape_test);
+        assert!(!empty.has_more);
+        assert_eq!(empty.next_cursor, None);
+        // 缺少 SeqNo 时无法构造下一页游标
+        let no_seq = comment_page(
+            &json!({"CommentList": {"Total": 50, "Comments": [{"CmId": 1}]}}),
+            0,
+            20,
+            unescape_test,
+        );
+        assert!(!no_seq.has_more);
+        assert_eq!(no_seq.next_cursor, None);
+    }
+
+    #[test]
+    fn parses_reply_page_and_omits_direct_root_replies() {
+        let data = json!({
+            "CommentList": {
+                "Total": 2,
+                "Comments": [
+                    {
+                        "CmId": "8001",
+                        "SeqNo": "s1",
+                        "Nick": "乙",
+                        "Content": "直接回楼主",
+                        "PubTime": 1_710_000_000_u64,
+                        "RepliedComments": [
+                            {"CmId": 7001, "Nick": "楼主", "Content": "楼主的话"}
+                        ]
+                    },
+                    {
+                        "CmId": "8002",
+                        "SeqNo": "s2",
+                        "Nick": "丙",
+                        "Content": "回楼内乙",
+                        "PubTime": 1_710_000_100_u64,
+                        "RepliedComments": [
+                            {"CmId": "8001", "Nick": "乙", "Content": "直接回楼主"}
+                        ]
+                    }
+                ]
+            }
+        });
+        let page = reply_page(&data, "7001", 0, 20, unescape_test);
+        assert_eq!(page.total, 2);
+        assert!(!page.has_more);
+        assert_eq!(page.next_cursor.as_deref(), Some("s2"));
+        assert!(page.items[0].replied.is_none(), "CmId 等于 RootCmId 时省略引用");
+        let replied = page.items[1].replied.as_ref().expect("回复他人保留引用");
+        assert_eq!(replied.user_name, "乙");
+        assert_eq!(replied.content, "直接回楼主");
     }
 }

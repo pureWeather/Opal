@@ -157,6 +157,8 @@ pub fn run() {
             commands::get_playlist_detail,
             commands::search_music,
             commands::get_lyrics,
+            commands::get_comments,
+            commands::get_comment_replies,
             commands::prepare_track_playback,
             commands::search_fallback_candidates,
             commands::set_manual_fallback,

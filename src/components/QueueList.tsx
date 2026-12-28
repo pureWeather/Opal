@@ -1,6 +1,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Pause, Play, X } from 'lucide-react';
 import type { QueueState } from '../types/music';
+import { useApp } from '../state/store';
 import { Cover, PlatformDot } from './Cover';
 import { artistNames, formatTime } from '../utils/format';
 
@@ -13,6 +14,7 @@ interface Props {
 }
 
 export function QueueList({ queue, isPlaying, onPlay, onRemove, onReorder }: Props) {
+  const app = useApp();
   const listRef = useRef<HTMLUListElement>(null);
   const dragRef = useRef<{ from: number; to: number } | null>(null);
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
@@ -61,6 +63,10 @@ export function QueueList({ queue, isPlaying, onPlay, onRemove, onReorder }: Pro
           <li
             key={`${track.id}-${i}`}
             className={`queue-row${current ? ' current' : ''}${isDragged ? ' dragged' : ''}${isTarget ? ' drop-target' : ''}${shiftUp ? ' shift-up' : ''}${shiftDown ? ' shift-down' : ''}`}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              app.openTrackMenu(track, e.clientX, e.clientY, () => onPlay(i));
+            }}
           >
             <button type="button" className="queue-press" onClick={() => onPlay(i)}>
               <Cover url={track.coverUrl} className="queue-cover" iconSize={16} />

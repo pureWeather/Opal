@@ -149,6 +149,44 @@ pub struct AuthAccount {
     pub is_logged_in: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommentSort {
+    Hot,
+    Latest,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepliedComment {
+    pub user_name: String,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentItem {
+    pub id: String,
+    pub user_name: String,
+    pub avatar_url: Option<String>,
+    pub content: String,
+    pub time_ms: u64,
+    pub time_text: Option<String>,
+    pub liked_count: u64,
+    pub reply_count: u64,
+    pub location: Option<String>,
+    pub replied: Option<RepliedComment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentPage {
+    pub total: u64,
+    pub has_more: bool,
+    pub next_cursor: Option<String>,
+    pub items: Vec<CommentItem>,
+}
+
 #[derive(Default)]
 pub struct ProviderSession {
     pub cookie: Option<String>,
@@ -265,6 +303,27 @@ pub trait MusicProvider: Send + Sync {
         _raw_id: &str,
         _quality: AudioQuality,
     ) -> Result<StreamInfo, ProviderError> {
+        Err(ProviderError::NotImplemented)
+    }
+    async fn comments(
+        &self,
+        _raw_id: &str,
+        _sort: CommentSort,
+        _page: u32,
+        _page_size: u32,
+        _cursor: Option<&str>,
+    ) -> Result<CommentPage, ProviderError> {
+        Err(ProviderError::NotImplemented)
+    }
+
+    async fn comment_replies(
+        &self,
+        _raw_id: &str,
+        _root_comment_id: &str,
+        _page: u32,
+        _page_size: u32,
+        _cursor: Option<&str>,
+    ) -> Result<CommentPage, ProviderError> {
         Err(ProviderError::NotImplemented)
     }
 }

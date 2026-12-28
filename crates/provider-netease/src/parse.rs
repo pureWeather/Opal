@@ -1,6 +1,8 @@
 //! 网易云接口 JSON 到领域模型的映射。
 
-use provider_core::{Album, Artist, AuthAccount, Platform, Playlist, Track};
+use provider_core::{
+    Album, Artist, AuthAccount, CommentItem, CommentPage, Platform, Playlist, RepliedComment, Track,
+};
 use serde_json::Value;
 
 fn text_of(value: &Value) -> Option<String> {
@@ -213,6 +215,114 @@ pub fn trial_blocked(value: &Value) -> bool {
     }
 }
 
+fn comment_user_name(value: Option<&Value>) -> String {
+    value
+        .and_then(|user| text(user, "nickname"))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "网易云用户".to_owned())
+}
+
+fn comment_item(value: &Value, root_parent_id: Option<i64>) -> Option<CommentItem> {
+    let id = text(value, "commentId")?;
+    let user = value.get("user");
+    let avatar_url = user
+        .and_then(|user| text(user, "avatarUrl"))
+        .filter(|url| !url.is_empty())
+        .map(|url| https(&url));
+    let time_text = text(value, "timeStr").filter(|s| !s.trim().is_empty());
+    let location = at(value, &["ipLocation", "location"])
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let reply_count = value
+        .get("showFloorComment")
+        .map(|floor| number(floor, "replyCount"))
+        .unwrap_or(0);
+    let replied = value
+        .get("beReplied")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first())
+        .and_then(|reply| {
+            let content = reply.get("content").and_then(Value::as_str).unwrap_or("");
+            if content.trim().is_empty() {
+                return None;
+            }
+            if let Some(root_id) = root_parent_id {
+                let replied_to = reply.get("beRepliedCommentId").and_then(|v| {
+                    v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                });
+                if replied_to == Some(root_id) {
+                    return None;
+                }
+            }
+            Some(RepliedComment {
+                user_name: comment_user_name(reply.get("user")),
+                content: content.to_owned(),
+            })
+        });
+
+    Some(CommentItem {
+        id,
+        user_name: comment_user_name(user),
+        avatar_url,
+        content: text(value, "content").unwrap_or_default(),
+        time_ms: number(value, "time"),
+        time_text,
+        liked_count: number(value, "likedCount"),
+        reply_count,
+        location,
+        replied,
+    })
+}
+
+fn collect_comment_items(data: &Value, root_parent_id: Option<i64>) -> Vec<CommentItem> {
+    data.get("comments")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| comment_item(item, root_parent_id))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `/api/v2/resource/comments` 的 `data` 节点。
+pub fn comment_page(data: &Value) -> CommentPage {
+    let has_more = data.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+    let next_cursor = if has_more {
+        data.get("cursor")
+            .and_then(text_of)
+            .filter(|cursor| !cursor.trim().is_empty())
+    } else {
+        None
+    };
+    CommentPage {
+        total: number(data, "totalCount"),
+        has_more,
+        next_cursor,
+        items: collect_comment_items(data, None),
+    }
+}
+
+/// `/api/resource/comment/floor/get` 的 `data` 节点（楼中楼）。
+pub fn floor_page(data: &Value, root_parent_id: i64) -> CommentPage {
+    let has_more = data.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+    let time = number(data, "time");
+    let next_cursor = if has_more && time != 0 {
+        Some(time.to_string())
+    } else {
+        None
+    };
+    CommentPage {
+        total: number(data, "totalCount"),
+        has_more,
+        next_cursor,
+        items: collect_comment_items(data, Some(root_parent_id)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +446,126 @@ mod tests {
         assert_eq!(https("http://a/b"), "https://a/b");
         assert_eq!(https("https://a/b"), "https://a/b");
         assert_eq!(https("//a/b"), "//a/b");
+    }
+
+    #[test]
+    fn parses_comment_page_with_replied_and_fallbacks() {
+        let data = json!({
+            "totalCount": 128,
+            "hasMore": true,
+            "cursor": 1710000000000_i64,
+            "comments": [
+                {
+                    "commentId": 9001,
+                    "user": {"nickname": "阿云", "avatarUrl": "http://p1.music.126.net/a.jpg"},
+                    "content": "好听",
+                    "time": 1710000000123_i64,
+                    "timeStr": "2024-03-09",
+                    "likedCount": 42,
+                    "showFloorComment": {"replyCount": 5},
+                    "ipLocation": {"location": " 浙江 "},
+                    "beReplied": [{
+                        "content": "原评论",
+                        "user": {"nickname": "原楼主"}
+                    }]
+                },
+                {
+                    "commentId": "9002",
+                    "user": {"nickname": "", "avatarUrl": ""},
+                    "content": "沙发",
+                    "time": 1710000000000_i64,
+                    "timeStr": "",
+                    "likedCount": 0,
+                    "ipLocation": {"location": "  "},
+                    "beReplied": [{"content": "", "user": {"nickname": "某人"}}]
+                }
+            ]
+        });
+        let page = comment_page(&data);
+        assert_eq!(page.total, 128);
+        assert!(page.has_more);
+        assert_eq!(page.next_cursor.as_deref(), Some("1710000000000"));
+        assert_eq!(page.items.len(), 2);
+
+        let first = &page.items[0];
+        assert_eq!(first.id, "9001");
+        assert_eq!(first.user_name, "阿云");
+        assert_eq!(
+            first.avatar_url.as_deref(),
+            Some("https://p1.music.126.net/a.jpg")
+        );
+        assert_eq!(first.content, "好听");
+        assert_eq!(first.time_ms, 1_710_000_000_123);
+        assert_eq!(first.time_text.as_deref(), Some("2024-03-09"));
+        assert_eq!(first.liked_count, 42);
+        assert_eq!(first.reply_count, 5);
+        assert_eq!(first.location.as_deref(), Some("浙江"));
+        let replied = first.replied.as_ref().expect("被回复内容");
+        assert_eq!(replied.user_name, "原楼主");
+        assert_eq!(replied.content, "原评论");
+
+        let second = &page.items[1];
+        assert_eq!(second.id, "9002");
+        assert_eq!(second.user_name, "网易云用户");
+        assert_eq!(second.avatar_url, None);
+        assert_eq!(second.time_text, None);
+        assert_eq!(second.reply_count, 0);
+        assert_eq!(second.location, None);
+        assert!(second.replied.is_none());
+
+        let ended = comment_page(&json!({"totalCount": 1, "hasMore": false, "cursor": "abc"}));
+        assert!(!ended.has_more);
+        assert_eq!(ended.next_cursor, None);
+        assert!(ended.items.is_empty());
+    }
+
+    #[test]
+    fn floor_page_keeps_only_indirect_replies() {
+        let data = json!({
+            "totalCount": 9,
+            "hasMore": true,
+            "time": 1710000123456_u64,
+            "comments": [
+                {
+                    "commentId": 11,
+                    "user": {"nickname": "乙"},
+                    "content": "直接回复楼主",
+                    "time": 1710000100000_i64,
+                    "beReplied": [{
+                        "beRepliedCommentId": 500,
+                        "content": "楼主原话",
+                        "user": {"nickname": "楼主"}
+                    }]
+                },
+                {
+                    "commentId": 12,
+                    "user": {"nickname": "丙"},
+                    "content": "回复楼内他人",
+                    "time": 1710000200000_i64,
+                    "beReplied": [{
+                        "beRepliedCommentId": 11,
+                        "content": "直接回复楼主",
+                        "user": {"nickname": "乙"}
+                    }]
+                }
+            ]
+        });
+        let page = floor_page(&data, 500);
+        assert_eq!(page.total, 9);
+        assert!(page.has_more);
+        assert_eq!(page.next_cursor.as_deref(), Some("1710000123456"));
+        assert_eq!(page.items.len(), 2);
+        assert!(page.items[0].replied.is_none(), "直接回复楼主不展示引用");
+        let replied = page.items[1].replied.as_ref().expect("回复楼内他人保留引用");
+        assert_eq!(replied.user_name, "乙");
+        assert_eq!(replied.content, "直接回复楼主");
+
+        let zero_time = floor_page(&json!({"totalCount": 0, "hasMore": true, "time": 0}), 500);
+        assert_eq!(zero_time.next_cursor, None);
+        let no_more = floor_page(
+            &json!({"totalCount": 2, "hasMore": false, "time": 1710000123456_u64}),
+            500,
+        );
+        assert_eq!(no_more.next_cursor, None);
     }
 }

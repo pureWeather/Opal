@@ -166,6 +166,12 @@ export interface AppStore {
   immersiveOriginRef: RefObject<ImmersiveOrigin | null>;
   queueOpen: boolean;
   setQueueOpen: (v: boolean) => void;
+  commentsTrack: Track | null;
+  openComments: (track: Track) => void;
+  closeComments: () => void;
+  trackMenu: { track: Track; x: number; y: number; onPlay?: () => void } | null;
+  openTrackMenu: (track: Track, x: number, y: number, onPlay?: () => void) => void;
+  closeTrackMenu: () => void;
   dialog: DialogName | null;
   openDialog: (d: DialogName) => void;
   closeDialog: () => void;
@@ -241,6 +247,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
   const [queueOpen, setQueueOpen] = useState(false);
+  const [trackMenu, setTrackMenu] = useState<AppStore['trackMenu']>(null);
+  const [commentsTrack, setCommentsTrack] = useState<Track | null>(null);
+
+  const openTrackMenu = useCallback((track: Track, x: number, y: number, onPlay?: () => void) => {
+    setTrackMenu({ track, x, y, onPlay });
+  }, []);
+  const closeTrackMenu = useCallback(() => setTrackMenu(null), []);
+
+  const openComments = useCallback((track: Track) => {
+    setQueueOpen(false);
+    setTrackMenu(null);
+    setCommentsTrack(track);
+  }, []);
+  const closeComments = useCallback(() => setCommentsTrack(null), []);
+
   const [dialog, setDialog] = useState<DialogName | null>(null);
   const [toast, setToast] = useState('');
   const [appVersion, setAppVersion] = useState('0.1.0');
@@ -658,12 +679,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ---- Android 系统返回键：JS 返回 true 表示已消费，false 交回系统退到后台 ----
-  const backStateRef = useRef({ dialog, immersive, pageKind: page.kind });
-  backStateRef.current = { dialog, immersive, pageKind: page.kind };
+  const backStateRef = useRef({ dialog, immersive, trackMenu, commentsTrack, pageKind: page.kind });
+  backStateRef.current = { dialog, immersive, trackMenu, commentsTrack, pageKind: page.kind };
 
   useEffect(() => {
     window.__musicpeHandleBack = () => {
       const state = backStateRef.current;
+      if (state.trackMenu) {
+        setTrackMenu(null);
+        return true;
+      }
+      if (state.commentsTrack) {
+        setCommentsTrack(null);
+        return true;
+      }
       if (state.dialog !== null) {
         setDialog(null);
         return true;
@@ -829,6 +858,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     immersiveOriginRef,
     queueOpen,
     setQueueOpen,
+    commentsTrack,
+    openComments,
+    closeComments,
+    trackMenu,
+    openTrackMenu,
+    closeTrackMenu,
     dialog,
     openDialog: setDialog,
     closeDialog: () => setDialog(null),

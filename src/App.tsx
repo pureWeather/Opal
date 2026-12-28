@@ -13,6 +13,8 @@ import { AccountDialog } from './dialogs/AccountDialog';
 import { FallbackDialog } from './dialogs/FallbackDialog';
 import { SettingsDialog } from './dialogs/SettingsDialog';
 import { UpdateDialog } from './dialogs/UpdateDialog';
+import { CommentsDrawer } from './components/CommentsDrawer';
+import { TrackContextMenu } from './components/TrackContextMenu';
 
 const SHELL_FALLBACK = ['#8aa6b8', '#b8c4d0', '#d8dee6', '#eef1f5'];
 
@@ -54,6 +56,8 @@ function Root() {
       <FallbackDialog />
       <SettingsDialog />
       <UpdateDialog />
+      <CommentsDrawer />
+      <TrackContextMenu />
       {app.toast && (
         <div className="toast" role="status">
           {app.toast}

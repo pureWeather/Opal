@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Heart,
   ListMusic,
+  MessageSquare,
   Music2,
   Pause,
   Play,
@@ -504,6 +505,16 @@ export function MobileImmersive({ open }: { open: boolean }) {
           onClick={() => setSub(sub === 'queue' ? 'cover' : 'queue')}
         >
           <ListMusic size={19} />
+        </button>
+        <button
+          type="button"
+          className={`m-imm-foot-btn${app.commentsTrack?.id === resolved.id ? ' on' : ''}`}
+          aria-label="查看评论"
+          title="查看评论"
+          aria-pressed={app.commentsTrack?.id === resolved.id}
+          onClick={() => app.openComments(resolved)}
+        >
+          <MessageSquare size={19} />
         </button>
       </footer>
     </div>
