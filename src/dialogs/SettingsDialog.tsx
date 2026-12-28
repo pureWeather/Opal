@@ -21,7 +21,7 @@ export function SettingsDialog() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'musicpe-backup.json';
+        a.download = 'opal-backup.json';
         a.click();
         URL.revokeObjectURL(url);
         app.showToast('备份已导出');
@@ -127,7 +127,7 @@ export function SettingsDialog() {
 
       <div className="set-version">
         <span className="set-ver-label">
-          版本 <span className="tnum">v{app.appVersion}</span>
+          Opal · 琉音 <span className="tnum">v{app.appVersion}</span>
           {app.updateInfo?.hasUpdate && <span className="set-ver-dot" aria-label="有新版本" />}
         </span>
         <button

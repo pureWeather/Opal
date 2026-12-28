@@ -26,7 +26,7 @@ mod platform {
         fn build(app: &AppHandle) -> Option<MediaControls> {
             let hwnd = app.get_webview_window("main")?.hwnd().ok()?;
             let mut controls = MediaControls::new(PlatformConfig {
-                display_name: "MusicPe",
+                display_name: "Opal",
                 dbus_name: "musicpe",
                 hwnd: Some(hwnd.0),
             })

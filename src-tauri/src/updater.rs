@@ -116,7 +116,7 @@ pub async fn check_update() -> AppResult<UpdateCheckResult> {
     let current = current_version();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent(format!("MusicPe/{current}"))
+        .user_agent(format!("Opal/{current}"))
         .build()
         .map_err(|_| AppError::Update("检查更新失败，请检查网络连接".into()))?;
     let response = client
@@ -202,7 +202,7 @@ pub async fn install_update(
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
-    let file_name = format!("MusicPe-v{safe_version}.{}", package_extension());
+    let file_name = format!("Opal-v{safe_version}.{}", package_extension());
     let final_path = dir.join(&file_name);
     let part_path = dir.join(format!("{file_name}.part"));
 
@@ -217,7 +217,7 @@ pub async fn install_update(
     } else {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .user_agent(format!("MusicPe/{}", current_version()))
+            .user_agent(format!("Opal/{}", current_version()))
             .build()
             .map_err(|_| AppError::Update(DOWNLOAD_FAILED.into()))?;
         let response = client

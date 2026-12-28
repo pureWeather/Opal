@@ -74,7 +74,7 @@ if (-not $SkipWindows) {
   & cargo build --release -p musicpe-app --features custom-protocol --offline
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  $winFile = "MusicPe-$tag-windows-x64.exe"
+  $winFile = "Opal-$tag-windows-x64.exe"
   $winOut = Join-Path $releaseDir $winFile
   Copy-Item -Force (Join-Path $root 'target\release\musicpe-app.exe') $winOut
   $winHash = (Get-FileHash -Algorithm SHA256 $winOut).Hash.ToLowerInvariant()
@@ -97,7 +97,7 @@ if (-not $SkipAndroid) {
     if ($LASTEXITCODE -ne 0) { throw 'APK 签名校验失败' }
   }
 
-  $apkFile = "MusicPe-$tag-arm64.apk"
+  $apkFile = "Opal-$tag-arm64.apk"
   $apkOut = Join-Path $releaseDir $apkFile
   Copy-Item -Force $rawApk $apkOut
   $apkHash = (Get-FileHash -Algorithm SHA256 $apkOut).Hash.ToLowerInvariant()

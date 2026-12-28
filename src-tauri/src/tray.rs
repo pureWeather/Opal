@@ -17,7 +17,7 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
 
     let mut builder = TrayIconBuilder::with_id("musicpe")
-        .tooltip("MusicPe")
+        .tooltip("Opal")
         .menu(&Menu::with_items(app, &[&toggle, &prev, &next, &separator, &show, &quit])?)
         .show_menu_on_left_click(false)
         .on_menu_event(on_menu_event)
