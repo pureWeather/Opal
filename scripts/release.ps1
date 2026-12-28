@@ -1,7 +1,7 @@
 ﻿param(
   [string]$Version = '',
   [string]$Notes = '',
-  [string]$Repo = '994656130/Opal',
+  [string]$Repo = 'pureWeather/Opal',
   [switch]$SkipAndroid,
   [switch]$SkipWindows
 )

@@ -19,14 +19,14 @@
 </p>
 
 <p>
-  <a href="https://github.com/994656130/Opal/releases/latest">
-    <img src="https://img.shields.io/github/v/release/994656130/Opal?style=flat-square&logo=github&color=fb7185&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="Latest Release" />
+  <a href="https://github.com/pureWeather/Opal/releases/latest">
+    <img src="https://img.shields.io/github/v/release/pureWeather/Opal?style=flat-square&logo=github&color=fb7185&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="Latest Release" />
   </a>
-  <a href="https://github.com/994656130/Opal/releases">
-    <img src="https://img.shields.io/github/downloads/994656130/Opal/total?style=flat-square&color=c084fc&label=%E6%80%BB%E4%B8%8B%E8%BD%BD%E9%87%8F" alt="Total Downloads" />
+  <a href="https://github.com/pureWeather/Opal/releases">
+    <img src="https://img.shields.io/github/downloads/pureWeather/Opal/total?style=flat-square&color=c084fc&label=%E6%80%BB%E4%B8%8B%E8%BD%BD%E9%87%8F" alt="Total Downloads" />
   </a>
-  <a href="https://github.com/994656130/Opal/stargazers">
-    <img src="https://img.shields.io/github/stars/994656130/Opal?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars" />
+  <a href="https://github.com/pureWeather/Opal/stargazers">
+    <img src="https://img.shields.io/github/stars/pureWeather/Opal?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Android%20ARM64-38bdf8?style=flat-square" alt="Platform" />
 </p>
@@ -111,7 +111,7 @@
 
 ## 📥 下载与安装
 
-前往 [**GitHub Releases**](https://github.com/994656130/Opal/releases/latest) 获取最新版本：
+前往 [**GitHub Releases**](https://github.com/pureWeather/Opal/releases/latest) 获取最新版本：
 
 | 平台 | 产物文件名 | 形式 | 说明 |
 | :--- | :--- | :--- | :--- |

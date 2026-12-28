@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::{AppError, AppResult};
 
 pub const UPDATE_MANIFEST_URL: &str =
-    "https://github.com/994656130/Opal/releases/latest/download/latest.json";
+    "https://github.com/pureWeather/Opal/releases/latest/download/latest.json";
 
 const DOWNLOAD_FAILED: &str = "下载更新失败，请重试";
 

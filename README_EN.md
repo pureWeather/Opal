@@ -19,14 +19,14 @@
 </p>
 
 <p>
-  <a href="https://github.com/994656130/Opal/releases/latest">
-    <img src="https://img.shields.io/github/v/release/994656130/Opal?style=flat-square&logo=github&color=fb7185&label=Release" alt="Latest Release" />
+  <a href="https://github.com/pureWeather/Opal/releases/latest">
+    <img src="https://img.shields.io/github/v/release/pureWeather/Opal?style=flat-square&logo=github&color=fb7185&label=Release" alt="Latest Release" />
   </a>
-  <a href="https://github.com/994656130/Opal/releases">
-    <img src="https://img.shields.io/github/downloads/994656130/Opal/total?style=flat-square&color=c084fc&label=Downloads" alt="Total Downloads" />
+  <a href="https://github.com/pureWeather/Opal/releases">
+    <img src="https://img.shields.io/github/downloads/pureWeather/Opal/total?style=flat-square&color=c084fc&label=Downloads" alt="Total Downloads" />
   </a>
-  <a href="https://github.com/994656130/Opal/stargazers">
-    <img src="https://img.shields.io/github/stars/994656130/Opal?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars" />
+  <a href="https://github.com/pureWeather/Opal/stargazers">
+    <img src="https://img.shields.io/github/stars/pureWeather/Opal?style=flat-square&color=f59e0b&label=Stars" alt="GitHub Stars" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Android%20ARM64-38bdf8?style=flat-square" alt="Platform" />
 </p>
@@ -111,7 +111,7 @@
 
 ## 📥 Downloads
 
-Grab the latest builds from [**GitHub Releases**](https://github.com/994656130/Opal/releases/latest):
+Grab the latest builds from [**GitHub Releases**](https://github.com/pureWeather/Opal/releases/latest):
 
 | Platform | Artifact | Format | Notes |
 | :--- | :--- | :--- | :--- |
