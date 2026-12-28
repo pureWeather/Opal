@@ -21,13 +21,12 @@
   height: 5px;
   border-radius: 999px;
   overflow: hidden;
-  transition: height 0.26s var(--ease-spring), transform 0.24s var(--ease-spring), background 0.2s var(--ease);
+  transition: height 0.18s var(--ease), transform 0.18s var(--ease), background 0.18s var(--ease);
 }
 
-.vol-slider:hover .vol-track,
 .vol-slider:has(.vol-input:focus-visible) .vol-track,
 .vol-slider[data-dragging='true'] .vol-track {
-  height: 8px;
+  height: 7px;
 }
 
 .vol-slider[data-edge='min'] .vol-track {
@@ -42,11 +41,16 @@
   width: var(--vol-pct, 0%);
   height: 100%;
   border-radius: 999px;
-  transition: background 0.2s var(--ease), box-shadow 0.2s var(--ease);
+  transition: background 0.18s var(--ease), box-shadow 0.18s var(--ease);
 }
 
 .vol-slider.light .vol-track {
   background: rgba(15, 23, 42, 0.12);
+}
+
+.vol-slider.light:hover .vol-track,
+.vol-slider.light[data-dragging='true'] .vol-track {
+  background: rgba(15, 23, 42, 0.2);
 }
 
 .vol-slider.light .vol-fill {
@@ -54,20 +58,28 @@
 }
 
 .vol-slider.dark .vol-track {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.vol-slider.dark:hover .vol-track,
+.vol-slider.dark[data-dragging='true'] .vol-track {
+  background: rgba(255, 255, 255, 0.3);
 }
 
 .vol-slider.dark .vol-fill {
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.9);
 }
 
 .vol-slider.dark:hover .vol-fill,
 .vol-slider.dark[data-dragging='true'] .vol-fill {
   background: #fff;
+}
+
+.vol-slider.dark[data-dragging='true'] .vol-fill {
   box-shadow: 0 0 10px rgba(255, 255, 255, 0.26);
 }
 
-.vol-input {
+input[type='range'].vol-input {
   position: absolute;
   inset: 0;
   width: 100%;
