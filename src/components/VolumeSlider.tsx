@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useState, type CSSProperties } from 'react';
 import '../styles/motion-controls.css';
 
 interface VolumeSliderProps {
@@ -9,7 +9,13 @@ interface VolumeSliderProps {
   className?: string;
 }
 
-export function VolumeSlider({ value, onChange, ariaLabel = '音量', tone = 'light', className = '' }: VolumeSliderProps) {
+export const VolumeSlider = memo(function VolumeSlider({
+  value,
+  onChange,
+  ariaLabel = '音量',
+  tone = 'light',
+  className = '',
+}: VolumeSliderProps) {
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
@@ -25,15 +31,16 @@ export function VolumeSlider({ value, onChange, ariaLabel = '音量', tone = 'li
     };
   }, [dragging]);
 
-  const pct = Math.max(0, Math.min(100, value * 100));
-  const edge = dragging ? (value <= 0.001 ? 'min' : value >= 0.999 ? 'max' : '') : '';
+  const ratio = Math.max(0, Math.min(1, value));
+  const pct = ratio * 100;
+  const edge = dragging ? (ratio <= 0.001 ? 'min' : ratio >= 0.999 ? 'max' : '') : '';
 
   return (
     <div
       className={`vol-slider ${tone} ${className}`}
       data-dragging={dragging}
       data-edge={edge}
-      style={{ '--vol-pct': `${pct}%` } as CSSProperties}
+      style={{ '--vol-ratio': ratio.toFixed(4), '--vol-pct': `${pct}%` } as CSSProperties}
     >
       <div className="vol-track" aria-hidden="true">
         <div className="vol-fill" />
@@ -52,4 +59,4 @@ export function VolumeSlider({ value, onChange, ariaLabel = '音量', tone = 'li
       />
     </div>
   );
-}
+});

@@ -1,9 +1,9 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -22,16 +22,26 @@ const TRACK_W = 36;
 
 export function HorizontalShelf({ title, itemCount, resetKey, reducedMotion = false, children }: Props) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLSpanElement>(null);
+  const thumbMetricsRef = useRef({ thumbW: TRACK_W, offsetX: 0 });
+  const scrollRafRef = useRef<number | null>(null);
   const cleanupDragRef = useRef<(() => void) | null>(null);
   const suppressClickRef = useRef(false);
 
   const [dragging, setDragging] = useState(false);
-  const [metrics, setMetrics] = useState({
+  const [nav, setNav] = useState({
     canPrev: false,
     canNext: false,
-    thumbW: TRACK_W,
-    offsetX: 0,
+    showTrack: false,
   });
+
+  const applyThumbStyle = useCallback(() => {
+    const thumb = thumbRef.current;
+    if (!thumb) return;
+    const { thumbW, offsetX } = thumbMetricsRef.current;
+    thumb.style.width = `${thumbW}px`;
+    thumb.style.transform = `translate3d(${offsetX}px, 0, 0)`;
+  }, []);
 
   const sync = useCallback(() => {
     const el = scrollerRef.current;
@@ -43,31 +53,52 @@ export function HorizontalShelf({ title, itemCount, resetKey, reducedMotion = fa
     const thumbRatio = el.scrollWidth > 0 ? Math.min(1, Math.max(0.26, el.clientWidth / el.scrollWidth)) : 1;
     const thumbW = Math.round(TRACK_W * thumbRatio);
     const offsetX = Number((ratio * (TRACK_W - thumbW)).toFixed(1));
-    setMetrics((prev) =>
-      prev.canPrev === canPrev &&
-      prev.canNext === canNext &&
-      prev.thumbW === thumbW &&
-      prev.offsetX === offsetX
+    const showTrack = thumbW < TRACK_W - 1;
+
+    thumbMetricsRef.current.thumbW = thumbW;
+    thumbMetricsRef.current.offsetX = offsetX;
+    applyThumbStyle();
+
+    setNav((prev) =>
+      prev.canPrev === canPrev && prev.canNext === canNext && prev.showTrack === showTrack
         ? prev
-        : { canPrev, canNext, thumbW, offsetX },
+        : { canPrev, canNext, showTrack },
     );
-  }, []);
+  }, [applyThumbStyle]);
+
+  const scheduleSync = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      sync();
+    });
+  }, [sync]);
+
+  useLayoutEffect(() => {
+    if (nav.showTrack) applyThumbStyle();
+  }, [nav.showTrack, applyThumbStyle]);
 
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
     el.scrollLeft = 0;
     sync();
-    const ro = new ResizeObserver(sync);
+    const ro = new ResizeObserver(scheduleSync);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [resetKey, sync]);
+  }, [resetKey, sync, scheduleSync]);
 
   useEffect(() => {
     sync();
   }, [itemCount, sync]);
 
-  useEffect(() => () => cleanupDragRef.current?.(), []);
+  useEffect(
+    () => () => {
+      cleanupDragRef.current?.();
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    },
+    [],
+  );
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'mouse' || e.button !== 0) return;
@@ -121,27 +152,22 @@ export function HorizontalShelf({ title, itemCount, resetKey, reducedMotion = fa
   };
 
   const fade =
-    metrics.canPrev && metrics.canNext
+    nav.canPrev && nav.canNext
       ? 'both'
-      : metrics.canNext
+      : nav.canNext
         ? 'right'
-        : metrics.canPrev
+        : nav.canPrev
           ? 'left'
           : 'none';
-  const showTrack = metrics.thumbW < TRACK_W - 1;
-  const thumbStyle = {
-    width: `${metrics.thumbW}px`,
-    transform: `translate3d(${metrics.offsetX}px, 0, 0)`,
-  } as CSSProperties;
 
   return (
     <section className="section shelf">
       <div className="section-head">
         <h2>{title}</h2>
         <div className="shelf-controls">
-          {showTrack && (
+          {nav.showTrack && (
             <span className="shelf-track" aria-hidden="true">
-              <span className="shelf-thumb" style={thumbStyle} />
+              <span ref={thumbRef} className="shelf-thumb" />
             </span>
           )}
           <div className="pager">
@@ -149,7 +175,7 @@ export function HorizontalShelf({ title, itemCount, resetKey, reducedMotion = fa
               type="button"
               className="icon-btn sm"
               aria-label="向左浏览"
-              disabled={!metrics.canPrev}
+              disabled={!nav.canPrev}
               onClick={() => stepBy(-1)}
             >
               <ChevronLeft size={15} />
@@ -158,7 +184,7 @@ export function HorizontalShelf({ title, itemCount, resetKey, reducedMotion = fa
               type="button"
               className="icon-btn sm"
               aria-label="向右浏览"
-              disabled={!metrics.canNext}
+              disabled={!nav.canNext}
               onClick={() => stepBy(1)}
             >
               <ChevronRight size={15} />
@@ -171,7 +197,7 @@ export function HorizontalShelf({ title, itemCount, resetKey, reducedMotion = fa
         ref={scrollerRef}
         className={`pl-row scroll-x${dragging ? ' is-dragging' : ''}`}
         data-fade={fade}
-        onScroll={sync}
+        onScroll={scheduleSync}
         onPointerDown={onPointerDown}
         onClickCapture={onClickCapture}
       >
