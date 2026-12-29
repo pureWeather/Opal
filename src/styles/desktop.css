@@ -894,9 +894,31 @@
   content: '';
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(280px 120px at 14% 50%, color-mix(in srgb, var(--cap-glow, #94c5be) 17%, transparent), transparent 72%),
-    radial-gradient(240px 110px at var(--mx, 38%) 50%, rgba(164, 214, 210, 0.18), transparent 72%);
+  background: radial-gradient(
+    280px 120px at 14% 50%,
+    color-mix(in srgb, var(--cap-glow, #94c5be) 17%, transparent),
+    transparent 72%
+  );
+}
+
+.cap-sheen-spot {
+  position: absolute;
+  top: 50%;
+  left: 38%;
+  width: 480px;
+  height: 220px;
+  margin-top: -110px;
+  margin-left: -240px;
+  background: radial-gradient(240px 110px at 50% 50%, rgba(164, 214, 210, 0.18), transparent 72%);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition: opacity 0.22s var(--ease);
+  will-change: transform, opacity;
+}
+
+.capsule:hover .cap-sheen-spot {
+  opacity: 1;
 }
 
 .cap-sheen::after {
@@ -1193,28 +1215,6 @@ input[type='range']::-moz-range-thumb {
   height: 22px;
 }
 
-.seek-rest {
-  stroke: var(--seek-rest);
-  stroke-width: 1.75;
-}
-
-.seek-played {
-  stroke: var(--seek-played);
-  stroke-width: 1.85;
-}
-
-.seek-dot {
-  fill: var(--seek-played);
-  transform-box: fill-box;
-  transform-origin: center;
-  transition: transform 0.22s var(--ease-spring);
-}
-
-.seekbar:hover .seek-dot,
-.seekbar.dragging .seek-dot {
-  transform: scale(1.42);
-}
-
 /* ---- 极简胶囊 ---- */
 .seek-capsule-track {
   position: relative;
@@ -1283,17 +1283,6 @@ input[type='range']::-moz-range-thumb {
   transform: translate3d(50%, -50%, 0) scale(1.32);
 }
 
-.seekbar > .seek-line-dot {
-  right: auto;
-  left: var(--seek-pct, 0%);
-  transform: translate3d(-50%, -50%, 0) scale(1);
-}
-
-.seekbar:hover > .seek-line-dot,
-.seekbar.dragging > .seek-line-dot {
-  transform: translate3d(-50%, -50%, 0) scale(1.32);
-}
-
 /* ---- 声波刻度 ---- */
 .seek-bars {
   position: relative;
@@ -1304,26 +1293,6 @@ input[type='range']::-moz-range-thumb {
 .seek-bars-layer {
   display: block;
   width: 100%;
-}
-
-.seek-bars-rest {
-  position: relative;
-}
-
-.seek-bars-rest,
-.seek-bars-rest rect {
-  fill: var(--seek-rest);
-}
-
-svg.seek-bars-played {
-  position: absolute;
-  inset: 0;
-  clip-path: inset(0 calc(100% - var(--seek-pct, 0%)) 0 0);
-}
-
-.seek-bars-played,
-.seek-bars-played rect {
-  fill: var(--seek-played);
 }
 
 /* ---- 触屏热区与触屏尺寸 ---- */
