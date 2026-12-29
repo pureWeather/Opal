@@ -56,35 +56,58 @@ fn artists(track: &Track) -> HashSet<String> {
         .collect()
 }
 
+struct PreparedOrigin {
+    base_title: String,
+    is_alternate: bool,
+    artists: HashSet<String>,
+    duration_ms: u64,
+}
+
+impl PreparedOrigin {
+    fn new(origin: &Track) -> Self {
+        let folded = fold(&origin.title);
+        Self {
+            base_title: base_title(&folded),
+            is_alternate: alternate_version(&folded),
+            artists: artists(origin),
+            duration_ms: origin.duration_ms,
+        }
+    }
+
+    fn score(&self, candidate: &Track) -> f32 {
+        if self.base_title.is_empty() {
+            return 0.0;
+        }
+        let proposed = fold(&candidate.title);
+        let title_score =
+            strsim::normalized_levenshtein(&self.base_title, &base_title(&proposed)) as f32;
+        let cand_artists = artists(candidate);
+        let artist_score = 2.0 * self.artists.intersection(&cand_artists).count() as f32
+            / (self.artists.len() + cand_artists.len()).max(1) as f32;
+        let diff = self.duration_ms.abs_diff(candidate.duration_ms);
+        let duration_score = match diff {
+            0..=3000 => 1.0,
+            3001..=8000 => 0.6,
+            8001..=12000 => 0.2,
+            _ => 0.0,
+        };
+        let mut score = 0.55 * title_score + 0.30 * artist_score + 0.15 * duration_score;
+        if diff > 12_000 {
+            score *= 0.25;
+        }
+        if !self.is_alternate && alternate_version(&proposed) {
+            score *= 0.25;
+        }
+        score
+    }
+}
+
 pub fn score_candidate(origin: &Track, candidate: &Track) -> f32 {
-    let original = fold(&origin.title);
-    let proposed = fold(&candidate.title);
-    let name = base_title(&original);
-    if name.is_empty() {
-        return 0.0;
-    }
-    let title_score = strsim::normalized_levenshtein(&name, &base_title(&proposed)) as f32;
-    let a = artists(origin);
-    let b = artists(candidate);
-    let artist_score = 2.0 * a.intersection(&b).count() as f32 / (a.len() + b.len()).max(1) as f32;
-    let diff = origin.duration_ms.abs_diff(candidate.duration_ms);
-    let duration_score = match diff {
-        0..=3000 => 1.0,
-        3001..=8000 => 0.6,
-        8001..=12000 => 0.2,
-        _ => 0.0,
-    };
-    let mut score = 0.55 * title_score + 0.30 * artist_score + 0.15 * duration_score;
-    if diff > 12_000 {
-        score *= 0.25;
-    }
-    if !alternate_version(&original) && alternate_version(&proposed) {
-        score *= 0.25;
-    }
-    score
+    PreparedOrigin::new(origin).score(candidate)
 }
 
 pub fn rank_candidates(origin: &Track, candidates: &[Track]) -> Vec<FallbackMatch> {
+    let prepared = PreparedOrigin::new(origin);
     let mut matches: Vec<_> = candidates
         .iter()
         .filter(|track| track.playable && track.platform != origin.platform)
@@ -92,7 +115,7 @@ pub fn rank_candidates(origin: &Track, candidates: &[Track]) -> Vec<FallbackMatc
             source_platform: origin.platform,
             source_track_id: origin.id.clone(),
             target_track: track.clone(),
-            score: score_candidate(origin, track),
+            score: prepared.score(track),
             manual: false,
         })
         .collect();
@@ -101,10 +124,25 @@ pub fn rank_candidates(origin: &Track, candidates: &[Track]) -> Vec<FallbackMatc
 }
 
 pub fn pick_best_fallback(origin: &Track, candidates: &[Track]) -> Option<FallbackMatch> {
-    rank_candidates(origin, candidates)
-        .into_iter()
-        .next()
-        .filter(|m| m.score >= 0.82)
+    let prepared = PreparedOrigin::new(origin);
+    let mut best: Option<(f32, &Track)> = None;
+    for track in candidates
+        .iter()
+        .filter(|track| track.playable && track.platform != origin.platform)
+    {
+        let score = prepared.score(track);
+        if best.is_none_or(|(best_score, _)| score > best_score) {
+            best = Some((score, track));
+        }
+    }
+    best.filter(|(score, _)| *score >= 0.82)
+        .map(|(score, track)| FallbackMatch {
+            source_platform: origin.platform,
+            source_track_id: origin.id.clone(),
+            target_track: track.clone(),
+            score,
+            manual: false,
+        })
 }
 
 #[cfg(test)]

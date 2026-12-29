@@ -1,8 +1,9 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use axum::{
@@ -23,12 +24,87 @@ use futures_core::Stream;
 use parking_lot::RwLock;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use provider_core::StreamInfo;
-use tempfile::TempPath;
-use tokio::{fs::File, io::AsyncWriteExt, net::TcpListener, sync::Mutex, task::JoinHandle};
+use tokio::{
+    fs::{File, OpenOptions},
+    io::{AsyncWriteExt, BufWriter},
+    net::TcpListener,
+    sync::Mutex,
+    task::JoinHandle,
+};
 use tower_http::services::ServeFile;
 use uuid::Uuid;
 
 use crate::{CacheStats, EngineError, Result, Store, store::CacheEntry};
+
+const CACHE_WRITE_BUF_BYTES: usize = 256 * 1024;
+const MAX_REGISTERED_STREAMS: usize = 256;
+const MAX_COVER_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Default)]
+struct StreamRegistry {
+    entries: HashMap<String, StreamInfo>,
+    order: VecDeque<String>,
+}
+
+impl StreamRegistry {
+    fn insert(&mut self, key: String, info: StreamInfo) {
+        if self.entries.contains_key(&key) {
+            self.order.retain(|existing| existing != &key);
+        }
+        self.entries.insert(key.clone(), info);
+        self.order.push_back(key);
+        while self.entries.len() > MAX_REGISTERED_STREAMS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<StreamInfo> {
+        self.entries.get(key).cloned()
+    }
+}
+
+/// 异步临时文件守卫：未提交时丢弃自动清理 `.tmp` 文件。
+struct TempCacheFile {
+    path: Option<PathBuf>,
+}
+
+impl TempCacheFile {
+    async fn create(dir: &Path) -> io::Result<(File, Self)> {
+        let path = dir.join(format!("{}.tmp", Uuid::new_v4().simple()));
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await?;
+        Ok((file, Self { path: Some(path) }))
+    }
+
+    fn path(&self) -> &Path {
+        self.path.as_deref().expect("临时文件路径已释放")
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+
+    async fn cleanup(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+    }
+}
+
+impl Drop for TempCacheFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
 
 pub struct StreamProxy {
     port: u16,
@@ -38,7 +114,7 @@ pub struct StreamProxy {
 
 struct Inner {
     token: String,
-    streams: RwLock<HashMap<String, StreamInfo>>,
+    streams: RwLock<StreamRegistry>,
     client: reqwest::Client,
     default_dir: PathBuf,
     dir: RwLock<PathBuf>,
@@ -49,10 +125,28 @@ struct Inner {
 
 impl StreamProxy {
     pub async fn start(app_data: impl AsRef<Path>, store: Store) -> Result<Self> {
+        let client = reqwest::Client::builder()
+            .gzip(false)
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .build()?;
+        Self::start_with_client(app_data, store, client).await
+    }
+
+    pub async fn start_with_client(
+        app_data: impl AsRef<Path>,
+        store: Store,
+        client: reqwest::Client,
+    ) -> Result<Self> {
         let default_dir = app_data.as_ref().join("audio_cache");
         tokio::fs::create_dir_all(&default_dir).await?;
-        let dir = match store.settings()?.cache_dir.filter(|path| !path.trim().is_empty()) {
-            Some(custom) => match std::fs::create_dir_all(&custom) {
+        let dir = match store
+            .settings()?
+            .cache_dir
+            .filter(|path| !path.trim().is_empty())
+        {
+            Some(custom) => match tokio::fs::create_dir_all(&custom).await {
                 Ok(()) => PathBuf::from(custom),
                 Err(_) => default_dir.clone(),
             },
@@ -65,13 +159,22 @@ impl StreamProxy {
         let inner = Arc::new(Inner {
             token: Uuid::new_v4().simple().to_string(),
             streams: RwLock::default(),
-            client: reqwest::Client::builder().gzip(false).build()?,
+            client,
             default_dir,
             dir: RwLock::new(dir),
             store,
             cache_lock: Mutex::new(()),
         });
-        inner.evict(inner.limit()?).await?;
+        let limit = inner.limit()?;
+        if inner.store.cache_stats()?.size_bytes > limit {
+            let bg = inner.clone();
+            tokio::spawn(async move {
+                let _guard = bg.cache_lock.lock().await;
+                if let Ok(current_limit) = bg.limit() {
+                    let _ = bg.evict(current_limit).await;
+                }
+            });
+        }
         let router = Router::new()
             .route("/stream/{key}", get(stream))
             .route("/cover", get(cover))
@@ -141,10 +244,15 @@ impl StreamProxy {
         tokio::fs::create_dir_all(&target).await.map_err(|error| {
             io::Error::new(error.kind(), format!("无法创建缓存目录：{error}"))
         })?;
-        tempfile::Builder::new()
-            .prefix(".opal-write-test")
-            .tempfile_in(&target)
+        let probe_path = target.join(format!(".opal-write-test-{}", Uuid::new_v4().simple()));
+        let probe = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe_path)
+            .await
             .map_err(|error| io::Error::new(error.kind(), format!("缓存目录不可写：{error}")))?;
+        drop(probe);
+        let _ = tokio::fs::remove_file(&probe_path).await;
         for entry in self.inner.store.cache_lru()? {
             let src = old_dir.join(&entry.file_name);
             let dst = target.join(&entry.file_name);
@@ -192,7 +300,7 @@ impl Drop for StreamProxy {
 
 impl Inner {
     fn limit(&self) -> Result<u64> {
-        Ok(u64::from(self.store.settings()?.cache_limit_mb) * 1024 * 1024)
+        Ok(u64::from(self.store.cache_limit_mb()?) * 1024 * 1024)
     }
 
     fn current_dir(&self) -> PathBuf {
@@ -210,19 +318,27 @@ impl Inner {
         if size <= limit {
             return Ok(());
         }
+        let mut removed = Vec::new();
         for entry in self.store.cache_lru()? {
             match tokio::fs::remove_file(self.file(&entry.file_name)?).await {
                 Ok(()) => (),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => (),
-                Err(err) => return Err(err.into()),
+                Err(err) => {
+                    if !removed.is_empty() {
+                        let refs: Vec<&str> = removed.iter().map(String::as_str).collect();
+                        let _ = self.store.remove_caches(&refs);
+                    }
+                    return Err(err.into());
+                }
             }
-            self.store.remove_cache(&entry.key)?;
-            size -= entry.size_bytes;
+            size = size.saturating_sub(entry.size_bytes);
+            removed.push(entry.key);
             if size <= limit {
                 break;
             }
         }
-        Ok(())
+        let refs: Vec<&str> = removed.iter().map(String::as_str).collect();
+        self.store.remove_caches(&refs)
     }
 
     async fn cached(&self, key: &str, request: Request) -> Result<Option<Response>> {
@@ -247,24 +363,25 @@ impl Inner {
         Ok(Some(response))
     }
 
-    async fn commit(&self, temp: TempPath, entry: CacheEntry) -> Result<()> {
+    async fn commit(&self, mut temp: TempCacheFile, entry: CacheEntry) -> Result<()> {
         let _guard = self.cache_lock.lock().await;
         let limit = self.limit()?;
         if entry.size_bytes > limit || self.store.cached(&entry.key)?.is_some() {
+            temp.cleanup().await;
             return Ok(());
         }
         let path = self.file(&entry.file_name)?;
-        match temp.persist(&path) {
-            Ok(()) => (),
-            Err(error) if is_cross_device(&error.error) => {
-                let source = error.path;
-                tokio::fs::copy(&source, &path).await?;
-                tokio::fs::remove_file(&source).await?;
+        let src = temp.path();
+        match tokio::fs::rename(src, &path).await {
+            Ok(()) => temp.disarm(),
+            Err(error) if is_cross_device(&error) => {
+                tokio::fs::copy(src, &path).await?;
+                temp.cleanup().await;
             }
-            Err(error) => return Err(error.error.into()),
+            Err(error) => return Err(error.into()),
         }
         if let Err(error) = self.store.save_cache(&entry) {
-            tokio::fs::remove_file(path).await?;
+            let _ = tokio::fs::remove_file(&path).await;
             return Err(error);
         }
         self.evict(limit).await
@@ -290,7 +407,7 @@ async fn stream(
     if query.get("token") != Some(&inner.token) {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
-    let Some(info) = inner.streams.read().get(&key).cloned() else {
+    let Some(info) = inner.streams.read().get(&key) else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
     let range = request.headers().get(RANGE).cloned();
@@ -352,19 +469,20 @@ fn cache_stream(
         let content_type = upstream.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok())
             .unwrap_or("application/octet-stream").to_owned();
         let dir = inner.current_dir();
-        let (file, temp) = tempfile::Builder::new().suffix(".tmp").tempfile_in(&dir)?.into_parts();
-        let mut file = File::from_std(file);
+        // 先绑定 temp 再绑定 writer，取消流时先关闭句柄再删除 .tmp（Windows 必需）。
+        let (file, temp) = TempCacheFile::create(&dir).await?;
+        let mut writer = BufWriter::with_capacity(CACHE_WRITE_BUF_BYTES, file);
         let mut size_bytes = 0;
         // 已知长度时，发送最后一块后客户端可能直接断开，须在此之前完成落盘。
         let last = loop {
             let Some(chunk) = upstream.chunk().await? else { break None };
-            file.write_all(&chunk).await?;
+            writer.write_all(&chunk).await?;
             size_bytes += chunk.len() as u64;
             if Some(size_bytes) == length { break Some(chunk); }
             yield chunk;
         };
-        file.flush().await?;
-        drop(file);
+        writer.flush().await?;
+        drop(writer);
         if size_bytes > 0 && length.is_none_or(|n| n == size_bytes) {
             inner.commit(temp, CacheEntry {
                 key, file_name: Uuid::new_v4().simple().to_string(), size_bytes, content_type,
@@ -375,17 +493,36 @@ fn cache_stream(
 }
 
 fn allowed_cover_host(host: &str) -> bool {
-    let host = host.to_ascii_lowercase();
-    [
+    const SUFFIXES: &[&str] = &[
         "music.126.net",
         "126.net",
         "gtimg.cn",
         "qpic.cn",
         "y.qq.com",
         "qq.com",
-    ]
-    .iter()
-    .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+    ];
+    let host_bytes = host.as_bytes();
+    SUFFIXES.iter().any(|suffix| {
+        let suffix_bytes = suffix.as_bytes();
+        host_bytes.eq_ignore_ascii_case(suffix_bytes)
+            || (host_bytes.len() > suffix_bytes.len()
+                && host_bytes[host_bytes.len() - suffix_bytes.len() - 1] == b'.'
+                && host_bytes[host_bytes.len() - suffix_bytes.len()..]
+                    .eq_ignore_ascii_case(suffix_bytes))
+    })
+}
+
+fn bounded_cover_stream(mut upstream: reqwest::Response) -> impl Stream<Item = io::Result<Bytes>> {
+    async_stream::try_stream! {
+        let mut seen = 0usize;
+        while let Some(chunk) = upstream.chunk().await.map_err(io::Error::other)? {
+            seen = seen.saturating_add(chunk.len());
+            if seen > MAX_COVER_BYTES {
+                Err(io::Error::new(io::ErrorKind::InvalidData, "封面图片过大"))?;
+            }
+            yield chunk;
+        }
+    }
 }
 
 async fn cover(
@@ -418,14 +555,23 @@ async fn cover(
     if !upstream.status().is_success() {
         return Ok(StatusCode::BAD_GATEWAY.into_response());
     }
+    if upstream
+        .content_length()
+        .is_some_and(|len| len > MAX_COVER_BYTES as u64)
+    {
+        return Ok(StatusCode::PAYLOAD_TOO_LARGE.into_response());
+    }
     let content_type = upstream
         .headers()
         .get(CONTENT_TYPE)
         .cloned()
         .unwrap_or_else(|| HeaderValue::from_static("image/jpeg"));
-    let bytes = upstream.bytes().await?;
-    let mut response = Response::new(Body::from(bytes));
+    let content_length = upstream.headers().get(CONTENT_LENGTH).cloned();
+    let mut response = Response::new(Body::from_stream(bounded_cover_stream(upstream)));
     response.headers_mut().insert(CONTENT_TYPE, content_type);
+    if let Some(len) = content_length {
+        response.headers_mut().insert(CONTENT_LENGTH, len);
+    }
     response
         .headers_mut()
         .insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
@@ -434,4 +580,50 @@ async fn cover(
         HeaderValue::from_static("public, max-age=86400"),
     );
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use provider_core::AudioQuality;
+
+    fn sample_stream(url: &str) -> StreamInfo {
+        StreamInfo {
+            url: url.into(),
+            headers: HashMap::new(),
+            quality: AudioQuality::High,
+            format: "mp3".into(),
+            bitrate_kbps: 320,
+            expires_at_ms: None,
+        }
+    }
+
+    #[test]
+    fn allowed_cover_host_matches_exact_and_subdomains_case_insensitively() {
+        assert!(allowed_cover_host("p1.music.126.net"));
+        assert!(allowed_cover_host("MUSIC.126.NET"));
+        assert!(allowed_cover_host("y.gtimg.cn"));
+        assert!(allowed_cover_host("qq.com"));
+        assert!(!allowed_cover_host("evil126.net"));
+        assert!(!allowed_cover_host("126.net.evil.com"));
+        assert!(!allowed_cover_host(""));
+    }
+
+    #[test]
+    fn stream_registry_caps_entries_and_refreshes_reinsert() {
+        let mut reg = StreamRegistry::default();
+        for i in 0..MAX_REGISTERED_STREAMS {
+            reg.insert(format!("k{i}"), sample_stream(&format!("https://a/{i}")));
+        }
+        // 刷新最旧的 k0，使 k1 成为下一个被淘汰的键
+        reg.insert("k0".into(), sample_stream("https://a/0-new"));
+        reg.insert("extra".into(), sample_stream("https://a/extra"));
+        assert_eq!(reg.entries.len(), MAX_REGISTERED_STREAMS);
+        assert_eq!(
+            reg.get("k0").map(|s| s.url).as_deref(),
+            Some("https://a/0-new")
+        );
+        assert!(reg.get("k1").is_none());
+        assert!(reg.get("extra").is_some());
+    }
 }

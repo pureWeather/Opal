@@ -1,4 +1,10 @@
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 use parking_lot::Mutex;
 use provider_core::{AudioQuality, AuthAccount, FallbackMatch, Platform, ProviderSession, Track};
@@ -99,14 +105,23 @@ struct Backup {
     accounts: Option<Vec<SavedAccount>>,
 }
 
+struct StoreInner {
+    db: Mutex<Connection>,
+    cache_limit_mb: AtomicU32,
+}
+
 #[derive(Clone)]
-pub struct Store(Arc<Mutex<Connection>>);
+pub struct Store(Arc<StoreInner>);
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let db = Connection::open(path)?;
         db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS accounts (
+            "PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA busy_timeout = 5000;
+            PRAGMA temp_store = MEMORY;
+            CREATE TABLE IF NOT EXISTS accounts (
                 platform TEXT PRIMARY KEY, cookie TEXT NOT NULL, account_json TEXT NOT NULL, updated_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id = 1), settings_json TEXT NOT NULL);
@@ -121,7 +136,9 @@ impl Store {
             CREATE TABLE IF NOT EXISTS cache_entries (
                 cache_key TEXT PRIMARY KEY, file_name TEXT NOT NULL UNIQUE, size_bytes INTEGER NOT NULL,
                 content_type TEXT NOT NULL, last_accessed_at INTEGER NOT NULL
-            );"
+            );
+            CREATE INDEX IF NOT EXISTS idx_cache_entries_accessed ON cache_entries(last_accessed_at);
+            CREATE INDEX IF NOT EXISTS idx_recent_tracks_played ON recent_tracks(played_at DESC);",
         )?;
         db.execute(
             "INSERT OR IGNORE INTO settings VALUES(1, ?)",
@@ -131,74 +148,94 @@ impl Store {
             "INSERT OR IGNORE INTO queue_state VALUES(1, ?)",
             [serde_json::to_string(&QueueState::default())?],
         )?;
-        Ok(Self(Arc::new(Mutex::new(db))))
+        let cache_limit_mb = settings(&db)?.cache_limit_mb;
+        Ok(Self(Arc::new(StoreInner {
+            db: Mutex::new(db),
+            cache_limit_mb: AtomicU32::new(cache_limit_mb),
+        })))
     }
 
     pub fn save_account(&self, account: &AuthAccount, cookie: &str) -> Result<()> {
-        save_account(&self.0.lock(), account, cookie)
+        save_account(&self.0.db.lock(), account, cookie)
     }
 
     pub fn accounts(&self) -> Result<Vec<SavedAccount>> {
-        accounts(&self.0.lock())
+        accounts(&self.0.db.lock())
     }
 
     pub fn remove_account(&self, platform: Platform) -> Result<()> {
-        self.0.lock().execute(
-            "DELETE FROM accounts WHERE platform = ?",
-            [platform.as_str()],
-        )?;
+        let db = self.0.db.lock();
+        let mut stmt = db.prepare_cached("DELETE FROM accounts WHERE platform = ?")?;
+        stmt.execute([platform.as_str()])?;
         Ok(())
     }
 
     pub fn settings(&self) -> Result<Settings> {
-        settings(&self.0.lock())
+        settings(&self.0.db.lock())
+    }
+
+    pub fn cache_limit_mb(&self) -> Result<u32> {
+        Ok(self.0.cache_limit_mb.load(Ordering::Relaxed))
     }
 
     pub fn save_settings(&self, value: &Settings) -> Result<()> {
-        save_settings(&self.0.lock(), value)
+        save_settings(&self.0.db.lock(), value)?;
+        self.0
+            .cache_limit_mb
+            .store(value.cache_limit_mb, Ordering::Relaxed);
+        Ok(())
     }
 
     pub fn queue(&self) -> Result<QueueState> {
-        queue(&self.0.lock())
+        queue(&self.0.db.lock())
     }
 
     pub fn save_queue(&self, state: &QueueState) -> Result<()> {
-        save_queue(&self.0.lock(), state)
+        save_queue(&self.0.db.lock(), state)
     }
 
     pub fn record_recent(&self, track: &Track) -> Result<()> {
-        let mut db = self.0.lock();
+        let mut db = self.0.db.lock();
         let tx = db.transaction()?;
-        tx.execute("INSERT OR REPLACE INTO recent_tracks VALUES(?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER))",
-            params![track.id, serde_json::to_string(track)?])?;
-        tx.execute("DELETE FROM recent_tracks WHERE rowid IN (
-            SELECT rowid FROM recent_tracks ORDER BY played_at DESC, rowid DESC LIMIT -1 OFFSET 200)", [])?;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT OR REPLACE INTO recent_tracks VALUES(?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER))",
+            )?;
+            insert.execute(params![track.id, serde_json::to_string(track)?])?;
+            let mut trim = tx.prepare_cached(
+                "DELETE FROM recent_tracks WHERE rowid IN (
+                    SELECT rowid FROM recent_tracks ORDER BY played_at DESC, rowid DESC LIMIT -1 OFFSET 200)",
+            )?;
+            trim.execute([])?;
+        }
         tx.commit()?;
         Ok(())
     }
 
     pub fn recent_tracks(&self) -> Result<Vec<Track>> {
-        Ok(recent_tracks(&self.0.lock())?
+        Ok(recent_tracks(&self.0.db.lock())?
             .into_iter()
             .map(|recent| recent.track)
             .collect())
     }
 
     pub fn save_fallback(&self, mapping: &FallbackMatch) -> Result<()> {
-        save_fallback(&self.0.lock(), mapping)
+        save_fallback(&self.0.db.lock(), mapping)
     }
 
     pub fn fallback(&self, id: &str) -> Result<Option<FallbackMatch>> {
-        let db = self.0.lock();
-        let mut stmt = db.prepare("SELECT source_track_id, target_track_json, score, manual FROM fallback_mappings WHERE source_track_id = ?")?;
+        let db = self.0.db.lock();
+        let mut stmt = db.prepare_cached(
+            "SELECT source_track_id, target_track_json, score, manual FROM fallback_mappings WHERE source_track_id = ?",
+        )?;
         stmt.query([id])?.next()?.map(read_fallback).transpose()
     }
 
     pub fn clear_fallback(&self, id: &str) -> Result<()> {
-        self.0.lock().execute(
-            "DELETE FROM fallback_mappings WHERE source_track_id = ?",
-            [id],
-        )?;
+        let db = self.0.db.lock();
+        let mut stmt =
+            db.prepare_cached("DELETE FROM fallback_mappings WHERE source_track_id = ?")?;
+        stmt.execute([id])?;
         Ok(())
     }
 
@@ -207,8 +244,10 @@ impl Store {
     }
 
     pub fn export_backup_json_with_cookies(&self, include_cookies: bool) -> Result<String> {
-        let db = self.0.lock();
-        let mut stmt = db.prepare("SELECT source_track_id, target_track_json, score, manual FROM fallback_mappings ORDER BY source_track_id")?;
+        let db = self.0.db.lock();
+        let mut stmt = db.prepare_cached(
+            "SELECT source_track_id, target_track_json, score, manual FROM fallback_mappings ORDER BY source_track_id",
+        )?;
         let fallback_mappings = stmt
             .query_and_then([], read_fallback)?
             .collect::<Result<Vec<_>>>()?;
@@ -228,20 +267,20 @@ impl Store {
 
     pub fn import_backup_json_with_cookies(&self, json: &str, include_cookies: bool) -> Result<()> {
         let backup: Backup = serde_json::from_str(json).map_err(|_| EngineError::InvalidBackup)?;
-        let mut db = self.0.lock();
+        let mut db = self.0.db.lock();
         let tx = db.transaction()?;
         save_settings(&tx, &backup.settings)?;
         save_queue(&tx, &backup.queue)?;
         tx.execute("DELETE FROM recent_tracks", [])?;
-        for recent in backup.recent_tracks.iter().take(200).rev() {
-            tx.execute(
-                "INSERT INTO recent_tracks VALUES(?, ?, ?)",
-                params![
+        {
+            let mut insert_recent = tx.prepare_cached("INSERT INTO recent_tracks VALUES(?, ?, ?)")?;
+            for recent in backup.recent_tracks.iter().take(200).rev() {
+                insert_recent.execute(params![
                     recent.track.id,
                     serde_json::to_string(&recent.track)?,
                     recent.played_at
-                ],
-            )?;
+                ])?;
+            }
         }
         tx.execute("DELETE FROM fallback_mappings", [])?;
         for mapping in &backup.fallback_mappings {
@@ -261,100 +300,135 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.0
+            .cache_limit_mb
+            .store(backup.settings.cache_limit_mb, Ordering::Relaxed);
         Ok(())
     }
 
     pub fn cache_stats(&self) -> Result<CacheStats> {
-        let db = self.0.lock();
-        let (entry_count, size_bytes) = db.query_row(
+        let db = self.0.db.lock();
+        let mut stmt = db.prepare_cached(
             "SELECT count(*), coalesce(sum(size_bytes), 0) FROM cache_entries",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
+        let (entry_count, size_bytes) =
+            stmt.query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(CacheStats {
             entry_count,
             size_bytes,
-            cache_limit_mb: settings(&db)?.cache_limit_mb,
+            cache_limit_mb: self.0.cache_limit_mb.load(Ordering::Relaxed),
             cache_dir: String::new(),
             is_custom_dir: false,
         })
     }
 
     pub(crate) fn cached(&self, key: &str) -> Result<Option<CacheEntry>> {
-        Ok(self.0.lock().query_row("SELECT cache_key, file_name, size_bytes, content_type FROM cache_entries WHERE cache_key = ?", [key], cache_entry).optional()?)
+        let db = self.0.db.lock();
+        let mut stmt = db.prepare_cached(
+            "SELECT cache_key, file_name, size_bytes, content_type FROM cache_entries WHERE cache_key = ?",
+        )?;
+        Ok(stmt.query_row([key], cache_entry).optional()?)
     }
 
     pub(crate) fn touch_cache(&self, key: &str) -> Result<()> {
-        self.0.lock().execute("UPDATE cache_entries SET last_accessed_at = max(CAST(unixepoch('subsec') * 1000 AS INTEGER),
-            (SELECT max(last_accessed_at) + 1 FROM cache_entries)) WHERE cache_key = ?", [key])?;
+        let db = self.0.db.lock();
+        let mut stmt = db.prepare_cached(
+            "UPDATE cache_entries SET last_accessed_at = max(CAST(unixepoch('subsec') * 1000 AS INTEGER),
+            (SELECT max(last_accessed_at) + 1 FROM cache_entries)) WHERE cache_key = ?",
+        )?;
+        stmt.execute([key])?;
         Ok(())
     }
 
     pub(crate) fn save_cache(&self, entry: &CacheEntry) -> Result<()> {
-        self.0.lock().execute("INSERT INTO cache_entries VALUES(?, ?, ?, ?, max(CAST(unixepoch('subsec') * 1000 AS INTEGER),
+        let db = self.0.db.lock();
+        let mut stmt = db.prepare_cached(
+            "INSERT INTO cache_entries VALUES(?, ?, ?, ?, max(CAST(unixepoch('subsec') * 1000 AS INTEGER),
             (SELECT coalesce(max(last_accessed_at), 0) + 1 FROM cache_entries)))",
-            params![entry.key, entry.file_name, entry.size_bytes, entry.content_type])?;
+        )?;
+        stmt.execute(params![
+            entry.key,
+            entry.file_name,
+            entry.size_bytes,
+            entry.content_type
+        ])?;
         Ok(())
     }
 
     pub(crate) fn cache_lru(&self) -> Result<Vec<CacheEntry>> {
-        let db = self.0.lock();
-        let mut stmt = db.prepare("SELECT cache_key, file_name, size_bytes, content_type FROM cache_entries ORDER BY last_accessed_at")?;
+        let db = self.0.db.lock();
+        let mut stmt = db.prepare_cached(
+            "SELECT cache_key, file_name, size_bytes, content_type FROM cache_entries ORDER BY last_accessed_at",
+        )?;
         Ok(stmt
             .query_map([], cache_entry)?
             .collect::<rusqlite::Result<_>>()?)
     }
 
     pub(crate) fn remove_cache(&self, key: &str) -> Result<()> {
-        self.0
-            .lock()
-            .execute("DELETE FROM cache_entries WHERE cache_key = ?", [key])?;
+        let db = self.0.db.lock();
+        let mut stmt = db.prepare_cached("DELETE FROM cache_entries WHERE cache_key = ?")?;
+        stmt.execute([key])?;
+        Ok(())
+    }
+
+    pub(crate) fn remove_caches(&self, keys: &[&str]) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let mut db = self.0.db.lock();
+        let tx = db.transaction()?;
+        {
+            let mut stmt = tx.prepare_cached("DELETE FROM cache_entries WHERE cache_key = ?")?;
+            for key in keys {
+                stmt.execute([key])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 }
 
 fn settings(db: &Connection) -> Result<Settings> {
-    let json: String = db.query_row("SELECT settings_json FROM settings", [], |r| r.get(0))?;
+    let mut stmt = db.prepare_cached("SELECT settings_json FROM settings")?;
+    let json: String = stmt.query_row([], |r| r.get(0))?;
     Ok(serde_json::from_str(&json)?)
 }
 
 fn save_settings(db: &Connection, value: &Settings) -> Result<()> {
     value.validate()?;
-    db.execute(
-        "UPDATE settings SET settings_json = ?",
-        [serde_json::to_string(value)?],
-    )?;
+    let mut stmt = db.prepare_cached("UPDATE settings SET settings_json = ?")?;
+    stmt.execute([serde_json::to_string(value)?])?;
     Ok(())
 }
 
 fn queue(db: &Connection) -> Result<QueueState> {
-    let json: String = db.query_row("SELECT queue_json FROM queue_state", [], |r| r.get(0))?;
+    let mut stmt = db.prepare_cached("SELECT queue_json FROM queue_state")?;
+    let json: String = stmt.query_row([], |r| r.get(0))?;
     Ok(serde_json::from_str(&json)?)
 }
 
 fn save_queue(db: &Connection, state: &QueueState) -> Result<()> {
     state.validate()?;
-    db.execute(
-        "UPDATE queue_state SET queue_json = ?",
-        [serde_json::to_string(state)?],
-    )?;
+    let mut stmt = db.prepare_cached("UPDATE queue_state SET queue_json = ?")?;
+    stmt.execute([serde_json::to_string(state)?])?;
     Ok(())
 }
 
 fn save_account(db: &Connection, account: &AuthAccount, cookie: &str) -> Result<()> {
-    db.execute(
-        "INSERT OR REPLACE INTO accounts VALUES(?, ?, ?, unixepoch())",
-        params![
-            account.platform.as_str(),
-            cookie,
-            serde_json::to_string(account)?
-        ],
-    )?;
+    let mut stmt =
+        db.prepare_cached("INSERT OR REPLACE INTO accounts VALUES(?, ?, ?, unixepoch())")?;
+    stmt.execute(params![
+        account.platform.as_str(),
+        cookie,
+        serde_json::to_string(account)?
+    ])?;
     Ok(())
 }
 
 fn accounts(db: &Connection) -> Result<Vec<SavedAccount>> {
-    let mut stmt = db.prepare("SELECT account_json, cookie FROM accounts ORDER BY platform")?;
+    let mut stmt =
+        db.prepare_cached("SELECT account_json, cookie FROM accounts ORDER BY platform")?;
     stmt.query_and_then([], |row| {
         Ok(SavedAccount {
             account: serde_json::from_str(&row.get::<_, String>(0)?)?,
@@ -365,7 +439,7 @@ fn accounts(db: &Connection) -> Result<Vec<SavedAccount>> {
 }
 
 fn recent_tracks(db: &Connection) -> Result<Vec<RecentTrack>> {
-    let mut stmt = db.prepare(
+    let mut stmt = db.prepare_cached(
         "SELECT track_json, played_at FROM recent_tracks ORDER BY played_at DESC, rowid DESC",
     )?;
     stmt.query_and_then([], |row| {
@@ -378,15 +452,15 @@ fn recent_tracks(db: &Connection) -> Result<Vec<RecentTrack>> {
 }
 
 fn save_fallback(db: &Connection, mapping: &FallbackMatch) -> Result<()> {
-    db.execute(
+    let mut stmt = db.prepare_cached(
         "INSERT OR REPLACE INTO fallback_mappings VALUES(?, ?, ?, ?, unixepoch())",
-        params![
-            mapping.source_track_id,
-            serde_json::to_string(&mapping.target_track)?,
-            mapping.score,
-            mapping.manual
-        ],
     )?;
+    stmt.execute(params![
+        mapping.source_track_id,
+        serde_json::to_string(&mapping.target_track)?,
+        mapping.score,
+        mapping.manual
+    ])?;
     Ok(())
 }
 
@@ -506,6 +580,42 @@ mod tests {
         assert_eq!(tracks[0].raw_id, "42");
         assert_eq!(tracks[1].raw_id, "201");
         assert_eq!(tracks[199].raw_id, "2");
+        Ok(())
+    }
+
+    #[test]
+    fn cached_limit_and_batched_cache_removal_stay_consistent() -> Result<()> {
+        let db = Store::open(":memory:")?;
+        assert_eq!(db.cache_limit_mb()?, Settings::default().cache_limit_mb);
+        db.save_settings(&Settings {
+            cache_limit_mb: 256,
+            ..Default::default()
+        })?;
+        assert_eq!(db.cache_limit_mb()?, 256);
+        let backup = db.export_backup_json()?;
+        db.save_settings(&Settings {
+            cache_limit_mb: 64,
+            ..Default::default()
+        })?;
+        assert_eq!(db.cache_limit_mb()?, 64);
+        db.import_backup_json(&backup)?;
+        assert_eq!(db.cache_limit_mb()?, 256);
+
+        for i in 0..3 {
+            db.save_cache(&CacheEntry {
+                key: format!("k{i}"),
+                file_name: format!("0000000000000000000000000000000{i}"),
+                size_bytes: 100,
+                content_type: "audio/mpeg".into(),
+            })?;
+        }
+        assert_eq!(db.cache_stats()?.entry_count, 3);
+        db.remove_caches(&["k0", "k2"])?;
+        assert_eq!(db.cache_stats()?.entry_count, 1);
+        assert!(db.cached("k1")?.is_some());
+        assert!(db.cached("k0")?.is_none());
+        db.remove_caches(&[])?;
+        assert_eq!(db.cache_stats()?.entry_count, 1);
         Ok(())
     }
 }
