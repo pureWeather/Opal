@@ -1,19 +1,27 @@
 mod commands;
 mod lx;
 mod mobile_audio;
+#[cfg(target_os = "windows")]
+mod platform_win;
 mod playback;
 mod smtc;
-mod updater;
 #[cfg(test)]
 mod tests;
 #[cfg(desktop)]
 mod tray;
+mod updater;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
 
 use parking_lot::Mutex;
-use player_engine::{EngineError, QueueManager, QueueState, Store, StreamProxy};
+#[cfg(test)]
+use player_engine::QueueState;
+use player_engine::{EngineError, QueueManager, Store, StreamProxy};
 use provider_core::{AuthAccount, MusicProvider, Platform, ProviderError};
 use provider_netease::NeteaseProvider;
 use provider_qqmusic::QqMusicProvider;
@@ -51,6 +59,26 @@ impl Serialize for AppError {
 
 pub type AppResult<T> = Result<T, AppError>;
 
+fn build_api_client() -> AppResult<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(20))
+        .pool_idle_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|_| AppError::Engine(EngineError::InvalidBackup))
+        .or_else(|_| Ok(reqwest::Client::new()))
+}
+
+fn build_stream_client() -> AppResult<reqwest::Client> {
+    reqwest::Client::builder()
+        .gzip(false)
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|error| AppError::Engine(EngineError::Network(error)))
+}
+
 pub struct AppState {
     store: Store,
     queue: Mutex<QueueManager>,
@@ -59,21 +87,36 @@ pub struct AppState {
     qqmusic: QqMusicProvider,
     lx_store: Arc<lx::LxStore>,
     lx_host: lx::LxHost,
+    api_client: reqwest::Client,
+    minimize_to_tray: AtomicBool,
 }
 
 impl AppState {
     async fn open(dir: &Path) -> AppResult<Self> {
-        std::fs::create_dir_all(dir)?;
+        tokio::fs::create_dir_all(dir).await?;
         let store = Store::open(dir.join("musicpe.db"))?;
+        let settings = store.settings()?;
+        let initial_queue = store.queue()?;
+        let api_client = build_api_client()?;
+        let stream_client = build_stream_client()?;
         let lx_store = Arc::new(lx::LxStore::open(dir)?);
-        let lx_host = lx::LxHost::start(lx_store.clone()).await?;
+        let (lx_host, proxy) = tokio::try_join!(
+            lx::LxHost::start_with_client(lx_store.clone(), api_client.clone()),
+            async {
+                StreamProxy::start_with_client(dir, store.clone(), stream_client)
+                    .await
+                    .map_err(AppError::from)
+            }
+        )?;
         let state = Self {
-            queue: Mutex::new(QueueManager::new(store.queue()?)?),
-            proxy: StreamProxy::start(dir, store.clone()).await?,
+            queue: Mutex::new(QueueManager::new(initial_queue)?),
+            proxy,
             netease: NeteaseProvider::new()?,
             qqmusic: QqMusicProvider::new()?,
             lx_store,
             lx_host,
+            api_client,
+            minimize_to_tray: AtomicBool::new(settings.minimize_to_tray),
             store,
         };
         state.restore_accounts()?;
@@ -109,25 +152,41 @@ impl AppState {
         Ok(())
     }
 
+    /// 先修改内存中的 `QueueManager`（失败时不改变状态），再将快照序列化写入 SQLite。
+    #[cfg(test)]
     fn change_queue(
         &self,
         change: impl FnOnce(&mut QueueManager) -> player_engine::Result<()>,
     ) -> AppResult<QueueState> {
-        let mut queue = self.queue.lock();
-        let mut updated = queue.clone();
-        change(&mut updated)?;
-        self.store.save_queue(updated.state())?;
-        *queue = updated;
-        Ok(queue.state().clone())
+        let snapshot = {
+            let mut queue = self.queue.lock();
+            change(&mut queue)?;
+            queue.state().clone()
+        };
+        self.store.save_queue(&snapshot)?;
+        Ok(snapshot)
+    }
+
+    fn set_minimize_to_tray(&self, value: bool) {
+        self.minimize_to_tray.store(value, Ordering::Relaxed);
     }
 
     async fn import_backup(&self, json: &str, include_cookies: bool) -> AppResult<()> {
+        let store = self.store.clone();
+        let json = json.to_owned();
+        let (queue_state, minimize_to_tray) = tokio::task::spawn_blocking(move || {
+            store.import_backup_json_with_cookies(&json, include_cookies)?;
+            let queue_state = store.queue()?;
+            let minimize_to_tray = store.settings()?.minimize_to_tray;
+            Ok::<_, AppError>((queue_state, minimize_to_tray))
+        })
+        .await
+        .map_err(|error| AppError::Update(format!("导入备份失败：{error}")))??;
         {
             let mut queue = self.queue.lock();
-            self.store
-                .import_backup_json_with_cookies(json, include_cookies)?;
-            *queue = QueueManager::new(self.store.queue()?)?;
+            *queue = QueueManager::new(queue_state)?;
         }
+        self.set_minimize_to_tray(minimize_to_tray);
         if include_cookies {
             self.restore_accounts()?;
         }
@@ -253,7 +312,7 @@ pub(crate) fn portable_root() -> Option<PathBuf> {
     None
 }
 
-/// 关闭窗口时按设置隐藏到托盘或直接退出
+/// 关闭窗口时按缓存设置隐藏到托盘或直接退出（避免在窗口事件里同步查 SQLite）
 #[cfg(desktop)]
 fn register_close_behaviour(app: &tauri::App) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
@@ -264,13 +323,11 @@ fn register_close_behaviour(app: &tauri::App) -> tauri::Result<()> {
         let tauri::WindowEvent::CloseRequested { api, .. } = event else {
             return;
         };
-        let minimize = handle
+        if !handle
             .state::<AppState>()
-            .store
-            .settings()
-            .map(|s| s.minimize_to_tray)
-            .unwrap_or(true);
-        if !minimize {
+            .minimize_to_tray
+            .load(Ordering::Relaxed)
+        {
             return;
         }
         api.prevent_close();

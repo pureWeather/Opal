@@ -32,7 +32,7 @@ pub async fn candidates(other: &dyn MusicProvider, track: &Track) -> AppResult<V
         query.push(' ');
         query.push_str(&artist.name);
     }
-    Ok(other.search(&query, 30, 0).await?.tracks)
+    Ok(other.search_tracks(&query, 30, 0).await?)
 }
 
 pub fn save_manual(store: &Store, source: Track, target: Track) -> AppResult<FallbackMatch> {

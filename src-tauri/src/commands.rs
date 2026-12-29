@@ -1,27 +1,55 @@
 use std::collections::BTreeMap;
 
-use player_engine::{CacheStats, QueueState, Settings, matcher::rank_candidates};
+use player_engine::{CacheStats, QueueManager, QueueState, Settings, matcher::rank_candidates};
 use provider_core::{
     AudioQuality, AuthAccount, CommentPage, CommentSort, FallbackMatch, HomeFeed, LyricDocument,
     Platform, Playlist, QrLoginSession, QrLoginStatus, SearchResult, Track,
 };
-use tauri::{AppHandle, State};
 #[cfg(target_os = "android")]
 use tauri::Manager;
 #[cfg(desktop)]
 use tauri::Window;
+use tauri::{AppHandle, State};
 
 use crate::{
-    AppResult, AppState,
+    AppError, AppResult, AppState,
     lx::{LxPlatformCaps, LxSourceMeta},
     mobile_audio::{
-        LoopPayload, MobileAudio, NativeAudioState, NativeLoadPayload, SeekPayload, StatusBarPayload,
-        VolumePayload,
+        LoopPayload, MobileAudio, NativeAudioState, NativeLoadPayload, SeekPayload,
+        StatusBarPayload, VolumePayload,
     },
     playback::{self, PlaybackPayload},
     smtc::MediaBridge,
     updater::{self, UpdateCheckResult, UpdateInstallOutcome},
 };
+
+/// 异步执行阻塞的队列修改与 SQLite 持久化，避免阻塞 IPC/UI 线程。
+async fn change_queue_async(
+    state: &State<'_, AppState>,
+    change: impl FnOnce(&mut QueueManager) -> player_engine::Result<()>,
+) -> AppResult<QueueState> {
+    let snapshot = {
+        let mut queue = state.queue.lock();
+        change(&mut queue)?;
+        queue.state().clone()
+    };
+    let store = state.store.clone();
+    let to_save = snapshot.clone();
+    tokio::task::spawn_blocking(move || store.save_queue(&to_save))
+        .await
+        .map_err(|error| AppError::CacheDir(format!("保存队列失败：{error}")))??;
+    Ok(snapshot)
+}
+
+async fn run_blocking<T, F>(task: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> AppResult<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|error| AppError::Lx(format!("后台任务失败：{error}")))?
+}
 
 #[tauri::command]
 pub fn get_accounts(state: State<'_, AppState>) -> Vec<AuthAccount> {
@@ -67,8 +95,9 @@ pub async fn login_with_cookie(
 }
 
 #[tauri::command]
-pub fn logout_account(state: State<'_, AppState>, platform: Platform) -> AppResult<()> {
-    state.store.remove_account(platform)?;
+pub async fn logout_account(state: State<'_, AppState>, platform: Platform) -> AppResult<()> {
+    let store = state.store.clone();
+    run_blocking(move || Ok(store.remove_account(platform)?)).await?;
     state.provider(platform).logout();
     Ok(())
 }
@@ -183,17 +212,19 @@ pub async fn search_fallback_candidates(
 }
 
 #[tauri::command]
-pub fn set_manual_fallback(
+pub async fn set_manual_fallback(
     state: State<'_, AppState>,
     source_track: Track,
     target_track: Track,
 ) -> AppResult<FallbackMatch> {
-    playback::save_manual(&state.store, source_track, target_track)
+    let store = state.store.clone();
+    run_blocking(move || playback::save_manual(&store, source_track, target_track)).await
 }
 
 #[tauri::command]
-pub fn clear_fallback(state: State<'_, AppState>, source_track_id: String) -> AppResult<()> {
-    Ok(state.store.clear_fallback(&source_track_id)?)
+pub async fn clear_fallback(state: State<'_, AppState>, source_track_id: String) -> AppResult<()> {
+    let store = state.store.clone();
+    run_blocking(move || Ok(store.clear_fallback(&source_track_id)?)).await
 }
 
 #[tauri::command]
@@ -202,93 +233,106 @@ pub fn get_queue(state: State<'_, AppState>) -> QueueState {
 }
 
 #[tauri::command]
-pub fn set_queue(
+pub async fn set_queue(
     state: State<'_, AppState>,
     items: Vec<Track>,
     current_index: Option<usize>,
 ) -> AppResult<QueueState> {
-    state.change_queue(|q| q.set_queue(items, current_index))
+    change_queue_async(&state, |q| q.set_queue(items, current_index)).await
 }
 
 #[tauri::command]
-pub fn enqueue_next(state: State<'_, AppState>, track: Track) -> AppResult<QueueState> {
-    state.change_queue(|q| {
+pub async fn enqueue_next(state: State<'_, AppState>, track: Track) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| {
         q.insert_next(track);
         Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn append_queue(state: State<'_, AppState>, track: Track) -> AppResult<QueueState> {
-    state.change_queue(|q| {
+pub async fn append_queue(state: State<'_, AppState>, track: Track) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| {
         q.append(track);
         Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn remove_from_queue(state: State<'_, AppState>, index: usize) -> AppResult<QueueState> {
-    state.change_queue(|q| q.remove(index))
+pub async fn remove_from_queue(state: State<'_, AppState>, index: usize) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| q.remove(index)).await
 }
 
 #[tauri::command]
-pub fn reorder_queue(state: State<'_, AppState>, from: usize, to: usize) -> AppResult<QueueState> {
-    state.change_queue(|q| q.reorder(from, to))
+pub async fn reorder_queue(
+    state: State<'_, AppState>,
+    from: usize,
+    to: usize,
+) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| q.reorder(from, to)).await
 }
 
 #[tauri::command]
-pub fn set_queue_index(state: State<'_, AppState>, index: usize) -> AppResult<QueueState> {
-    state.change_queue(|q| q.set_current(index))
+pub async fn set_queue_index(state: State<'_, AppState>, index: usize) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| q.set_current(index)).await
 }
 
 #[tauri::command]
-pub fn queue_next(state: State<'_, AppState>, auto_advance: bool) -> AppResult<QueueState> {
-    state.change_queue(|q| {
+pub async fn queue_next(state: State<'_, AppState>, auto_advance: bool) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| {
         q.next(auto_advance);
         Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn queue_prev(state: State<'_, AppState>) -> AppResult<QueueState> {
-    state.change_queue(|q| {
+pub async fn queue_prev(state: State<'_, AppState>) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| {
         q.prev();
         Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn toggle_shuffle(state: State<'_, AppState>) -> AppResult<QueueState> {
-    state.change_queue(|q| {
+pub async fn toggle_shuffle(state: State<'_, AppState>) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| {
         q.toggle_shuffle();
         Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn cycle_repeat(state: State<'_, AppState>) -> AppResult<QueueState> {
-    state.change_queue(|q| {
+pub async fn cycle_repeat(state: State<'_, AppState>) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| {
         q.cycle_repeat();
         Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn cycle_playback_mode(state: State<'_, AppState>) -> AppResult<QueueState> {
-    state.change_queue(|q| {
+pub async fn cycle_playback_mode(state: State<'_, AppState>) -> AppResult<QueueState> {
+    change_queue_async(&state, |q| {
         q.cycle_playback_mode();
         Ok(())
     })
+    .await
 }
 
 #[tauri::command]
-pub fn get_recent_tracks(state: State<'_, AppState>) -> AppResult<Vec<Track>> {
-    Ok(state.store.recent_tracks()?)
+pub async fn get_recent_tracks(state: State<'_, AppState>) -> AppResult<Vec<Track>> {
+    let store = state.store.clone();
+    run_blocking(move || Ok(store.recent_tracks()?)).await
 }
 
 #[tauri::command]
-pub fn get_settings(state: State<'_, AppState>) -> AppResult<Settings> {
-    Ok(state.store.settings()?)
+pub async fn get_settings(state: State<'_, AppState>) -> AppResult<Settings> {
+    let store = state.store.clone();
+    run_blocking(move || Ok(store.settings()?)).await
 }
 
 #[tauri::command]
@@ -296,10 +340,16 @@ pub async fn update_settings(
     state: State<'_, AppState>,
     mut settings: Settings,
 ) -> AppResult<Settings> {
-    settings.cache_dir = state.store.settings()?.cache_dir;
-    state.store.save_settings(&settings)?;
+    let store = state.store.clone();
+    let saved = run_blocking(move || {
+        settings.cache_dir = store.settings()?.cache_dir;
+        store.save_settings(&settings)?;
+        Ok(settings)
+    })
+    .await?;
+    state.set_minimize_to_tray(saved.minimize_to_tray);
     state.proxy.trim_cache().await?;
-    Ok(settings)
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -320,90 +370,6 @@ pub async fn set_cache_dir(
 }
 
 #[cfg(target_os = "windows")]
-struct ComGuard;
-
-#[cfg(target_os = "windows")]
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        unsafe { windows::Win32::System::Com::CoUninitialize() };
-    }
-}
-
-#[cfg(target_os = "windows")]
-struct CoTaskMemGuard(*mut u16);
-
-#[cfg(target_os = "windows")]
-impl Drop for CoTaskMemGuard {
-    fn drop(&mut self) {
-        unsafe {
-            windows::Win32::System::Com::CoTaskMemFree(Some(self.0 as *const core::ffi::c_void));
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn pick_folder(current: &str, owner_hwnd: Option<isize>) -> Result<Option<String>, String> {
-    use windows::{
-        Win32::{
-            Foundation::{ERROR_CANCELLED, HWND},
-            System::Com::{
-                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-                IBindCtx,
-            },
-            UI::Shell::{
-                FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
-                IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
-            },
-        },
-        core::{HRESULT, HSTRING},
-    };
-
-    unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
-            .ok()
-            .map_err(|error| format!("初始化目录选择器失败：{}", error.message()))?;
-        let _com = ComGuard;
-        let dialog: IFileOpenDialog = CoCreateInstance(
-            &FileOpenDialog,
-            None::<&windows::core::IUnknown>,
-            CLSCTX_INPROC_SERVER,
-        )
-        .map_err(|error| format!("创建目录选择器失败：{}", error.message()))?;
-        dialog
-            .SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
-            .map_err(|error| format!("设置目录选择器失败：{}", error.message()))?;
-        dialog
-            .SetTitle(&HSTRING::from("选择缓存目录"))
-            .map_err(|error| format!("设置目录选择器失败：{}", error.message()))?;
-        if !current.trim().is_empty() {
-            let path = HSTRING::from(current);
-            if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(
-                &path,
-                None::<&IBindCtx>,
-            ) {
-                let _ = dialog.SetFolder(&folder);
-            }
-        }
-        let owner = owner_hwnd.map(|handle| HWND(handle as *mut core::ffi::c_void));
-        match dialog.Show(owner) {
-            Ok(()) => (),
-            Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(None),
-            Err(error) => return Err(format!("选择目录失败：{}", error.message())),
-        }
-        let item = dialog
-            .GetResult()
-            .map_err(|error| format!("读取所选目录失败：{}", error.message()))?;
-        let name = item
-            .GetDisplayName(SIGDN_FILESYSPATH)
-            .map_err(|error| format!("读取所选目录失败：{}", error.message()))?;
-        let _name_guard = CoTaskMemGuard(name.0);
-        name.to_string()
-            .map(Some)
-            .map_err(|error| format!("读取所选目录失败：{error}"))
-    }
-}
-
-#[cfg(target_os = "windows")]
 #[tauri::command]
 pub async fn pick_cache_dir(
     window: Window,
@@ -411,10 +377,12 @@ pub async fn pick_cache_dir(
 ) -> AppResult<Option<String>> {
     let current = state.proxy.cache_stats()?.cache_dir;
     let owner_hwnd = window.hwnd().ok().map(|handle| handle.0 as isize);
-    let picked = tokio::task::spawn_blocking(move || pick_folder(&current, owner_hwnd))
-        .await
-        .map_err(|error| crate::AppError::CacheDir(format!("选择目录失败：{error}")))?;
-    picked.map_err(crate::AppError::CacheDir)
+    let picked = tokio::task::spawn_blocking(move || {
+        crate::platform_win::pick_folder(&current, owner_hwnd)
+    })
+    .await
+    .map_err(|error| AppError::CacheDir(format!("选择目录失败：{error}")))?;
+    picked.map_err(AppError::CacheDir)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -428,11 +396,11 @@ pub async fn pick_cache_dir() -> AppResult<Option<String>> {
 pub fn open_cache_dir(state: State<'_, AppState>) -> AppResult<()> {
     let dir = state.proxy.cache_stats()?.cache_dir;
     std::fs::create_dir_all(&dir)
-        .map_err(|error| crate::AppError::CacheDir(format!("无法创建缓存目录：{error}")))?;
+        .map_err(|error| AppError::CacheDir(format!("无法创建缓存目录：{error}")))?;
     std::process::Command::new("explorer.exe")
         .arg(&dir)
         .spawn()
-        .map_err(|error| crate::AppError::CacheDir(format!("打开缓存目录失败：{error}")))?;
+        .map_err(|error| AppError::CacheDir(format!("打开缓存目录失败：{error}")))?;
     Ok(())
 }
 
@@ -453,43 +421,50 @@ pub fn list_lx_sources(state: State<'_, AppState>) -> Vec<LxSourceMeta> {
 }
 
 #[tauri::command]
-pub fn import_lx_source(state: State<'_, AppState>, script: String) -> AppResult<LxSourceMeta> {
-    state.lx_store.import(&script)
+pub async fn import_lx_source(
+    state: State<'_, AppState>,
+    script: String,
+) -> AppResult<LxSourceMeta> {
+    let lx_store = state.lx_store.clone();
+    run_blocking(move || lx_store.import(&script)).await
 }
 
 #[tauri::command]
-pub fn remove_lx_source(state: State<'_, AppState>, id: String) -> AppResult<()> {
-    state.lx_store.remove(&id)
+pub async fn remove_lx_source(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let lx_store = state.lx_store.clone();
+    run_blocking(move || lx_store.remove(&id)).await
 }
 
 #[tauri::command]
-pub fn set_lx_source_enabled(
+pub async fn set_lx_source_enabled(
     state: State<'_, AppState>,
     id: String,
     enabled: bool,
 ) -> AppResult<LxSourceMeta> {
-    state.lx_store.set_enabled(&id, enabled)
+    let lx_store = state.lx_store.clone();
+    run_blocking(move || lx_store.set_enabled(&id, enabled)).await
 }
 
 #[tauri::command]
-pub fn set_lx_source_platforms(
+pub async fn set_lx_source_platforms(
     state: State<'_, AppState>,
     id: String,
     platforms: BTreeMap<String, LxPlatformCaps>,
 ) -> AppResult<LxSourceMeta> {
-    state.lx_store.set_platforms(&id, platforms)
+    let lx_store = state.lx_store.clone();
+    run_blocking(move || lx_store.set_platforms(&id, platforms)).await
 }
 
 #[tauri::command]
 pub fn get_lx_runner_url(state: State<'_, AppState>, id: String) -> AppResult<String> {
     if state.lx_store.get(&id).is_none() {
-        return Err(crate::AppError::Lx("音源不存在".into()));
+        return Err(AppError::Lx("音源不存在".into()));
     }
     Ok(state.lx_host.runner_url(&id))
 }
 
 #[tauri::command]
-pub fn prepare_lx_playback(
+pub async fn prepare_lx_playback(
     state: State<'_, AppState>,
     track: Track,
     url: String,
@@ -499,13 +474,13 @@ pub fn prepare_lx_playback(
 }
 
 #[tauri::command]
-pub fn export_backup(
+pub async fn export_backup(
     state: State<'_, AppState>,
     include_cookies: Option<bool>,
 ) -> AppResult<String> {
-    Ok(state
-        .store
-        .export_backup_json_with_cookies(include_cookies.unwrap_or(false))?)
+    let store = state.store.clone();
+    let include = include_cookies.unwrap_or(false);
+    run_blocking(move || Ok(store.export_backup_json_with_cookies(include)?)).await
 }
 
 #[tauri::command]
@@ -594,130 +569,50 @@ pub fn native_audio_available() -> bool {
     MobileAudio::<tauri::Wry>::is_available()
 }
 
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn native_audio_load(app: AppHandle, payload: NativeLoadPayload) -> AppResult<()> {
-    app.state::<MobileAudio<tauri::Wry>>()
-        .load(payload)
-        .await
-        .map_err(crate::AppError::NativeAudio)
+macro_rules! native_audio_command {
+    ($fn_name:ident, $method:ident, $payload:ty) => {
+        #[cfg(target_os = "android")]
+        #[tauri::command]
+        pub async fn $fn_name(app: AppHandle, payload: $payload) -> AppResult<()> {
+            app.state::<MobileAudio<tauri::Wry>>()
+                .$method(payload)
+                .await
+                .map_err(AppError::NativeAudio)
+        }
+
+        #[cfg(not(target_os = "android"))]
+        #[tauri::command]
+        pub fn $fn_name(payload: $payload) -> AppResult<()> {
+            let _ = payload;
+            Ok(())
+        }
+    };
+    ($fn_name:ident, $method:ident -> $ret:ty, $default:expr) => {
+        #[cfg(target_os = "android")]
+        #[tauri::command]
+        pub async fn $fn_name(app: AppHandle) -> AppResult<$ret> {
+            app.state::<MobileAudio<tauri::Wry>>()
+                .$method()
+                .await
+                .map_err(AppError::NativeAudio)
+        }
+
+        #[cfg(not(target_os = "android"))]
+        #[tauri::command]
+        pub fn $fn_name() -> AppResult<$ret> {
+            Ok($default)
+        }
+    };
 }
 
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub fn native_audio_load(payload: NativeLoadPayload) -> AppResult<()> {
-    let _ = payload;
-    Ok(())
-}
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn native_audio_play(app: AppHandle) -> AppResult<()> {
-    app.state::<MobileAudio<tauri::Wry>>()
-        .play()
-        .await
-        .map_err(crate::AppError::NativeAudio)
-}
-
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub fn native_audio_play() -> AppResult<()> {
-    Ok(())
-}
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn native_audio_pause(app: AppHandle) -> AppResult<()> {
-    app.state::<MobileAudio<tauri::Wry>>()
-        .pause()
-        .await
-        .map_err(crate::AppError::NativeAudio)
-}
-
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub fn native_audio_pause() -> AppResult<()> {
-    Ok(())
-}
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn native_audio_seek(app: AppHandle, payload: SeekPayload) -> AppResult<()> {
-    app.state::<MobileAudio<tauri::Wry>>()
-        .seek(payload)
-        .await
-        .map_err(crate::AppError::NativeAudio)
-}
-
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub fn native_audio_seek(payload: SeekPayload) -> AppResult<()> {
-    let _ = payload;
-    Ok(())
-}
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn native_audio_set_volume(app: AppHandle, payload: VolumePayload) -> AppResult<()> {
-    app.state::<MobileAudio<tauri::Wry>>()
-        .set_volume(payload)
-        .await
-        .map_err(crate::AppError::NativeAudio)
-}
-
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub fn native_audio_set_volume(payload: VolumePayload) -> AppResult<()> {
-    let _ = payload;
-    Ok(())
-}
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn native_audio_set_loop(app: AppHandle, payload: LoopPayload) -> AppResult<()> {
-    app.state::<MobileAudio<tauri::Wry>>()
-        .set_loop(payload)
-        .await
-        .map_err(crate::AppError::NativeAudio)
-}
-
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub fn native_audio_set_loop(payload: LoopPayload) -> AppResult<()> {
-    let _ = payload;
-    Ok(())
-}
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn native_audio_get_state(app: AppHandle) -> AppResult<NativeAudioState> {
-    app.state::<MobileAudio<tauri::Wry>>()
-        .get_state()
-        .await
-        .map_err(crate::AppError::NativeAudio)
-}
-
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub fn native_audio_get_state() -> AppResult<NativeAudioState> {
-    Ok(NativeAudioState::default())
-}
-
-#[cfg(target_os = "android")]
-#[tauri::command]
-pub async fn native_set_status_bar_style(app: AppHandle, payload: StatusBarPayload) -> AppResult<()> {
-    app.state::<MobileAudio<tauri::Wry>>()
-        .set_status_bar_style(payload)
-        .await
-        .map_err(crate::AppError::NativeAudio)
-}
-
-#[cfg(not(target_os = "android"))]
-#[tauri::command]
-pub fn native_set_status_bar_style(payload: StatusBarPayload) -> AppResult<()> {
-    let _ = payload;
-    Ok(())
-}
+native_audio_command!(native_audio_load, load, NativeLoadPayload);
+native_audio_command!(native_audio_play, play -> (), ());
+native_audio_command!(native_audio_pause, pause -> (), ());
+native_audio_command!(native_audio_seek, seek, SeekPayload);
+native_audio_command!(native_audio_set_volume, set_volume, VolumePayload);
+native_audio_command!(native_audio_set_loop, set_loop, LoopPayload);
+native_audio_command!(native_audio_get_state, get_state -> NativeAudioState, NativeAudioState::default());
+native_audio_command!(native_set_status_bar_style, set_status_bar_style, StatusBarPayload);
 
 #[tauri::command]
 pub fn get_app_version() -> String {
@@ -725,19 +620,28 @@ pub fn get_app_version() -> String {
 }
 
 #[tauri::command]
-pub async fn check_app_update() -> AppResult<UpdateCheckResult> {
-    updater::check_update().await
+pub async fn check_app_update(state: State<'_, AppState>) -> AppResult<UpdateCheckResult> {
+    updater::check_update(&state.api_client).await
 }
 
 #[tauri::command]
 pub async fn install_app_update(
     app: AppHandle,
+    state: State<'_, AppState>,
     url: String,
     sha256: String,
     version: String,
     install_kind: Option<String>,
 ) -> AppResult<UpdateInstallOutcome> {
-    Box::pin(updater::install_update(&app, url, sha256, version, install_kind)).await
+    Box::pin(updater::install_update(
+        &app,
+        &state.api_client,
+        url,
+        sha256,
+        version,
+        install_kind,
+    ))
+    .await
 }
 
 #[tauri::command]
