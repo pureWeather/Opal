@@ -1,7 +1,8 @@
 //! 网易云接口 JSON 到领域模型的映射。
 
 use provider_core::{
-    Album, Artist, AuthAccount, CommentItem, CommentPage, Platform, Playlist, RepliedComment, Track,
+    Album, Artist, AuthAccount, CommentItem, CommentPage, Platform, Playlist, RepliedComment,
+    Track, util::https_url,
 };
 use serde_json::Value;
 
@@ -32,11 +33,11 @@ pub fn at<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
     keys.iter().try_fold(value, |node, key| node.get(key))
 }
 
-pub fn array_at(value: &Value, keys: &[&str]) -> Vec<Value> {
+pub fn array_at<'a>(value: &'a Value, keys: &[&str]) -> &'a [Value] {
     at(value, keys)
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 pub fn count_at(value: &Value, keys: &[&str]) -> u64 {
@@ -51,10 +52,7 @@ pub fn count_at(value: &Value, keys: &[&str]) -> u64 {
 
 /// 封面、头像、资源地址统一升级为 https。
 pub fn https(url: &str) -> String {
-    match url.strip_prefix("http://") {
-        Some(rest) => format!("https://{rest}"),
-        None => url.to_owned(),
-    }
+    https_url(url)
 }
 
 fn optional_url(value: &Value, key: &str) -> Option<String> {
@@ -111,11 +109,8 @@ pub fn track(value: &Value) -> Option<Track> {
         .or_else(|| flag(privilege, "fee"))
         .unwrap_or(0);
     let playable = !matches!(flag(privilege, "st"), Some(status) if status < 0);
-    let duration = if number(song, "dt") > 0 {
-        number(song, "dt")
-    } else {
-        number(song, "duration")
-    };
+    let dt = number(song, "dt");
+    let duration = if dt > 0 { dt } else { number(song, "duration") };
     let album = album_of(song);
     Some(Track {
         id: format!("netease:{raw_id}"),

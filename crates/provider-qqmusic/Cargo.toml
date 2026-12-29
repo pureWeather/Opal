@@ -14,5 +14,5 @@ tokio.workspace = true
 base64 = "0.22"
 fastrand = "2"
 hex = "0.4"
+percent-encoding = "2"
 sha1 = "0.10"
-urlencoding = "2"
