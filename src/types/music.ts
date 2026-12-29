@@ -1,8 +1,5 @@
 export type Platform = 'netease' | 'qqmusic';
 export type AudioQuality = 'standard' | 'high' | 'lossless' | 'hiRes';
-export type ProviderError =
-  | 'network' | 'notLoggedIn' | 'unavailable' | 'rateLimited'
-  | 'parse' | 'invalidCookie' | 'notImplemented';
 
 export interface Artist {
   id: string;
@@ -75,15 +72,6 @@ export interface LyricDocument {
   hasTranslation: boolean;
 }
 
-export interface StreamInfo {
-  url: string;
-  headers: Record<string, string>;
-  quality: AudioQuality;
-  format: string;
-  bitrateKbps: number;
-  expiresAtMs: number | null;
-}
-
 export interface AuthAccount {
   platform: Platform;
   uid: string;
@@ -138,24 +126,6 @@ export interface CacheStats {
   cacheLimitMb: number;
   cacheDir: string;
   isCustomDir: boolean;
-}
-
-export interface SavedAccount {
-  account: AuthAccount;
-  cookie: string;
-}
-
-export interface RecentTrack {
-  track: Track;
-  playedAt: number;
-}
-
-export interface Backup {
-  settings: Settings;
-  queue: QueueState;
-  recentTracks: RecentTrack[];
-  fallbackMappings: FallbackMatch[];
-  accounts?: SavedAccount[];
 }
 
 export interface PlaybackPayload {

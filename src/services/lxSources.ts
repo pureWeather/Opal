@@ -45,6 +45,7 @@ interface Runner {
   platforms: Record<string, LxPlatformCaps>;
   pending: Map<string, PendingRequest>;
   initTimer: number;
+  readyWaiters: Set<() => void>;
 }
 
 const PLATFORM_KEY: Partial<Record<Track['platform'], string>> = { netease: 'wy', qqmusic: 'tx' };
@@ -54,6 +55,9 @@ const QUALITY_CANDIDATES: Record<AudioQuality, string[]> = {
   lossless: ['flac', '320k', '128k'],
   hiRes: ['flac24bit', 'flac', '320k', '128k'],
 };
+const RUNNER_INIT_TIMEOUT_MS = 15000;
+const RUNNER_READY_WAIT_MS = 6000;
+const REQUEST_TIMEOUT_MS = 12000;
 
 let sourceList: LxSource[] = [];
 let snapshot: LxSourceView[] = [];
@@ -61,6 +65,12 @@ const runners = new Map<string, Runner>();
 const listeners = new Set<() => void>();
 let messageBound = false;
 let initPromise: Promise<void> | null = null;
+
+function notifyReadyWaiters(runner: Runner) {
+  if (runner.readyWaiters.size === 0) return;
+  for (const resolve of runner.readyWaiters) resolve();
+  runner.readyWaiters.clear();
+}
 
 function emit() {
   snapshot = sourceList.map((source) => {
@@ -89,15 +99,20 @@ function handleMessage(sourceId: string, runner: Runner, msg: Record<string, unk
       runner.platforms = (msg.sources as Record<string, LxPlatformCaps>) ?? {};
       runner.status = 'ready';
       runner.error = null;
+      notifyReadyWaiters(runner);
       emit();
       const platforms = runner.platforms;
-      void invoke<LxSource>('set_lx_source_platforms', { id: sourceId, platforms }).then(updateSource, () => {});
+      void invoke<LxSource>('set_lx_source_platforms', { id: sourceId, platforms }).then(
+        updateSource,
+        () => {},
+      );
       break;
     }
     case 'init-error': {
       window.clearTimeout(runner.initTimer);
       runner.status = 'error';
       runner.error = String(msg.message || '音源初始化失败');
+      notifyReadyWaiters(runner);
       emit();
       break;
     }
@@ -140,11 +155,13 @@ function destroyRunner(id: string) {
     pending.reject(new Error('音源已停用'));
   }
   runner.pending.clear();
+  notifyReadyWaiters(runner);
   runner.iframe.remove();
   runners.delete(id);
 }
 
 function ensureRunner(source: LxSource): Promise<void> {
+  bindMessageListener();
   const existing = runners.get(source.id);
   if (existing && existing.status !== 'error') return Promise.resolve();
   if (existing) destroyRunner(source.id);
@@ -163,32 +180,56 @@ function ensureRunner(source: LxSource): Promise<void> {
     platforms: {},
     pending: new Map(),
     initTimer: 0,
+    readyWaiters: new Set(),
   };
   runners.set(source.id, runner);
   runner.initTimer = window.setTimeout(() => {
     if (runner.status !== 'loading') return;
     runner.status = 'error';
     runner.error = '音源初始化超时';
+    notifyReadyWaiters(runner);
     emit();
-  }, 15000);
+  }, RUNNER_INIT_TIMEOUT_MS);
   emit();
 
   return invoke<string>('get_lx_runner_url', { id: source.id }).then(
     (url) => {
+      if (runners.get(source.id) !== runner) return;
       runner.origin = new URL(url).origin;
       iframe.src = url;
       document.body.appendChild(iframe);
     },
     (error: unknown) => {
+      if (runners.get(source.id) !== runner) return;
       window.clearTimeout(runner.initTimer);
       runner.status = 'error';
       runner.error = error instanceof Error ? error.message : String(error);
+      notifyReadyWaiters(runner);
       emit();
     },
   );
 }
 
-export async function refreshLxSources(): Promise<void> {
+function waitForLoadingRunners(): Promise<void> {
+  const loading = [...runners.values()].filter((r) => r.status === 'loading');
+  if (!loading.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    let remaining = loading.length;
+    const done = () => {
+      window.clearTimeout(timer);
+      for (const r of loading) r.readyWaiters.delete(onSettle);
+      resolve();
+    };
+    const onSettle = () => {
+      remaining -= 1;
+      if (remaining <= 0) done();
+    };
+    const timer = window.setTimeout(done, RUNNER_READY_WAIT_MS);
+    for (const r of loading) r.readyWaiters.add(onSettle);
+  });
+}
+
+async function refreshLxSources(): Promise<void> {
   if (!isTauri()) return;
   bindMessageListener();
   try {
@@ -211,6 +252,25 @@ export function initLxSources(): Promise<void> {
   return initPromise;
 }
 
+/** 延迟到浏览器空闲时初始化自定义音源，避免阻塞冷启动首屏。 */
+export function scheduleLxInit(): () => void {
+  if (!isTauri() || initPromise) return () => {};
+  const ric = (
+    window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    }
+  ).requestIdleCallback;
+  if (typeof ric === 'function') {
+    const id = ric(() => void initLxSources(), { timeout: 2500 });
+    return () => {
+      (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(id);
+    };
+  }
+  const timer = window.setTimeout(() => void initLxSources(), 1500);
+  return () => window.clearTimeout(timer);
+}
+
 export function subscribeLxSources(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -223,20 +283,26 @@ export function getLxSnapshot(): LxSourceView[] {
 }
 
 export async function importLxSource(script: string): Promise<LxSource> {
+  await initLxSources();
   const meta = await invoke<LxSource>('import_lx_source', { script });
-  await refreshLxSources();
+  updateSource(meta);
+  if (meta.enabled) void ensureRunner(meta);
+  else destroyRunner(meta.id);
   return meta;
 }
 
 export async function removeLxSource(id: string): Promise<void> {
   await invoke<void>('remove_lx_source', { id });
   destroyRunner(id);
-  await refreshLxSources();
+  sourceList = sourceList.filter((source) => source.id !== id);
+  emit();
 }
 
 export async function setLxSourceEnabled(id: string, enabled: boolean): Promise<void> {
-  await invoke<LxSource>('set_lx_source_enabled', { id, enabled });
-  await refreshLxSources();
+  const meta = await invoke<LxSource>('set_lx_source_enabled', { id, enabled });
+  if (meta.enabled) void ensureRunner(meta);
+  else destroyRunner(meta.id);
+  updateSource(meta);
 }
 
 function requestUrl(
@@ -255,7 +321,7 @@ function requestUrl(
     const timer = window.setTimeout(() => {
       runner.pending.delete(requestId);
       reject(new Error('音源响应超时'));
-    }, 20000);
+    }, REQUEST_TIMEOUT_MS);
     runner.pending.set(requestId, { resolve, reject, timer });
     target.postMessage(
       {
@@ -313,23 +379,43 @@ function buildMusicInfo(track: Track, platformKey: string): Record<string, unkno
 }
 
 /** 用已启用的洛雪自定义源为当前歌曲取流；找不到可用源时返回 null。 */
-export async function resolveLxStream(track: Track, quality: AudioQuality): Promise<LxResolution | null> {
+export async function resolveLxStream(
+  track: Track,
+  quality: AudioQuality,
+): Promise<LxResolution | null> {
   const platformKey = PLATFORM_KEY[track.platform];
   if (!platformKey) return null;
+  await initLxSources();
+  await waitForLoadingRunners();
+
   const tags = QUALITY_CANDIDATES[quality] ?? ['128k'];
+  const musicInfo = buildMusicInfo(track, platformKey);
+
   for (const tag of tags) {
-    for (const source of sourceList) {
-      if (!source.enabled) continue;
-      const runner = runners.get(source.id);
-      if (!runner || runner.status !== 'ready') continue;
-      const caps = runner.platforms[platformKey];
-      if (!caps || !caps.actions?.includes('musicUrl') || !caps.qualitys?.includes(tag)) continue;
-      try {
-        const url = await requestUrl(runner, platformKey, tag, buildMusicInfo(track, platformKey));
-        if (url) return { url, qualityTag: tag, sourceName: caps.name || source.name };
-      } catch {
-        // 当前源/音质不可用，继续尝试
-      }
+    const candidates = sourceList
+      .filter((source) => source.enabled)
+      .map((source) => {
+        const runner = runners.get(source.id);
+        const caps = runner?.status === 'ready' ? runner.platforms[platformKey] : undefined;
+        if (!runner || !caps || !caps.actions?.includes('musicUrl') || !caps.qualitys?.includes(tag)) {
+          return null;
+        }
+        return { source, runner, caps };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (!candidates.length) continue;
+
+    try {
+      return await Promise.any(
+        candidates.map(async ({ source, runner, caps }) => {
+          const url = await requestUrl(runner, platformKey, tag, musicInfo);
+          if (!url) throw new Error('empty url');
+          return { url, qualityTag: tag, sourceName: caps.name || source.name };
+        }),
+      );
+    } catch {
+      // 当前音质所有候选源均失败，降级到下一个音质
     }
   }
   return null;

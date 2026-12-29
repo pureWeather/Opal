@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   nativeAudioAvailable,
   nativeAudioGetState,
@@ -14,7 +14,9 @@ import {
   type NativeLoadPayload,
 } from '../services/tauri';
 import { prepareLxPlayback, resolveLxStream } from '../services/lxSources';
+import { playbackClock } from '../state/playbackClock';
 import type { AudioQuality, PlaybackPayload, QueueState } from '../types/music';
+import { artistNames } from '../utils/format';
 
 interface PlayerOptions {
   queue: QueueState;
@@ -35,8 +37,6 @@ export interface AudioPlayer {
   };
   payload: PlaybackPayload | null;
   isPlaying: boolean;
-  currentTimeMs: number;
-  durationMs: number;
   play: () => void;
   pause: () => void;
   toggle: () => void;
@@ -55,18 +55,22 @@ export function useAudioPlayer({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [payload, setPayload] = useState<PlaybackPayload | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTimeMs, setCurrentTimeMs] = useState(0);
-  const [durationMs, setDurationMs] = useState(0);
   const [token, setToken] = useState(0);
   // null = 检测中；true = Android Media3 原生后台服务；false = 桌面 <audio>
   const [nativeMode, setNativeMode] = useState<boolean | null>(null);
 
-  const currentTrack = queue.currentIndex !== null ? (queue.items[queue.currentIndex] ?? null) : null;
+  const currentTrack =
+    queue.currentIndex !== null ? (queue.items[queue.currentIndex] ?? null) : null;
   const trackId = currentTrack?.id ?? null;
+
   const trackRef = useRef(currentTrack);
   trackRef.current = currentTrack;
   const queueRef = useRef(queue);
   queueRef.current = queue;
+  const payloadRef = useRef(payload);
+  payloadRef.current = payload;
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
   const autoplayRef = useRef(false);
   const durationRef = useRef(0);
   const volumeRef = useRef(volume);
@@ -92,23 +96,24 @@ export function useAudioPlayer({
     if (!track) {
       setPayload(null);
       setIsPlaying(false);
-      setCurrentTimeMs(0);
-      setDurationMs(0);
+      durationRef.current = 0;
+      playbackClock.reset(0);
       return;
     }
     const shouldPlay = autoplayNextRef.current;
     autoplayRef.current = shouldPlay;
     setPayload(null);
-    setCurrentTimeMs(0);
     anchorRef.current = { posMs: 0, atMs: 0 };
-    setDurationMs(track.durationMs);
     durationRef.current = track.durationMs;
+    playbackClock.reset(track.durationMs);
+
     if (!shouldPlay) {
       if (nativeModeRef.current) void nativeAudioPause();
       else audioRef.current?.pause();
       setIsPlaying(false);
       return;
     }
+
     let cancelled = false;
     if (!nativeModeRef.current) audioRef.current?.pause();
     prepareTrackPlayback(track, quality)
@@ -161,7 +166,7 @@ export function useAudioPlayer({
     const loadPayload: NativeLoadPayload = {
       url: payload.proxyUrl,
       title: payload.resolvedTrack.title,
-      artist: payload.resolvedTrack.artists.map((a) => a.name).join(' / ') || '未知艺人',
+      artist: artistNames(payload.resolvedTrack),
       album: payload.resolvedTrack.album?.name ?? null,
       coverUrl: payload.resolvedTrack.coverUrl ?? track?.coverUrl ?? null,
       durationMs: payload.resolvedTrack.durationMs || track?.durationMs || 0,
@@ -200,32 +205,55 @@ export function useAudioPlayer({
     if (audio) audio.loop = queue.repeatMode === 'single';
   }, [queue.repeatMode, nativeMode]);
 
-  // 桌面：播放时逐帧推进时间，驱动逐字歌词与波浪进度
+  // 桌面 / Android：仅在页面可见且播放中以 rAF 写入外部 playbackClock（零 React 重渲染）
   useEffect(() => {
-    if (!isPlaying || nativeMode === true) return;
+    if (!isPlaying) return;
     let raf = 0;
-    const tick = () => {
-      const audio = audioRef.current;
-      if (audio) setCurrentTimeMs(Math.round(audio.currentTime * 1000));
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [isPlaying, nativeMode]);
 
-  // Android：基于原生锚点本地插值，60fps 丝滑推进
-  useEffect(() => {
-    if (!isPlaying || nativeMode !== true) return;
-    let raf = 0;
+    const sample = () => {
+      if (nativeMode === true) {
+        const { posMs, atMs } = anchorRef.current;
+        const raw = Math.max(0, Math.round(posMs + (performance.now() - atMs)));
+        const cap = durationRef.current;
+        playbackClock.setTime(cap > 0 ? Math.min(cap, raw) : raw);
+      } else {
+        const audio = audioRef.current;
+        if (audio) playbackClock.setTime(audio.currentTime * 1000);
+      }
+    };
+
     const tick = () => {
-      const { posMs, atMs } = anchorRef.current;
-      const raw = Math.max(0, Math.round(posMs + (performance.now() - atMs)));
-      const cap = durationRef.current;
-      setCurrentTimeMs(cap > 0 ? Math.min(cap, raw) : raw);
+      if (document.hidden) {
+        raf = 0;
+        return;
+      }
+      sample();
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+
+    const start = () => {
+      if (raf || document.hidden) return;
+      raf = requestAnimationFrame(tick);
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      } else {
+        sample();
+        start();
+      }
+    };
+
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (raf) cancelAnimationFrame(raf);
+    };
   }, [isPlaying, nativeMode]);
 
   const handleEnded = useCallback(() => {
@@ -234,9 +262,11 @@ export function useAudioPlayer({
     autoplayNextRef.current = true;
     queueNext(true)
       .then((next) => {
-        const same = next.currentIndex === before.currentIndex && next.items.length === before.items.length;
+        const same =
+          next.currentIndex === before.currentIndex && next.items.length === before.items.length;
         setQueue(next);
         if (same && next.repeatMode !== 'off') {
+          playbackClock.setTime(0);
           if (nativeModeRef.current) {
             anchorRef.current = { posMs: 0, atMs: performance.now() };
             void nativeAudioSeek(0);
@@ -264,10 +294,10 @@ export function useAudioPlayer({
       if (event.type === 'state') {
         anchorRef.current = { posMs: event.positionMs, atMs: performance.now() };
         setIsPlaying(event.isPlaying);
-        if (!event.isPlaying) setCurrentTimeMs(event.positionMs);
+        if (!event.isPlaying) playbackClock.setTime(event.positionMs);
         if (event.durationMs > 0) {
           durationRef.current = event.durationMs;
-          setDurationMs(event.durationMs);
+          playbackClock.setDuration(event.durationMs);
         }
         return;
       }
@@ -287,15 +317,18 @@ export function useAudioPlayer({
     if (nativeMode !== true) return;
     const sync = () => {
       if (document.visibilityState !== 'visible') return;
-      void nativeAudioGetState().then((state) => {
-        anchorRef.current = { posMs: state.positionMs, atMs: performance.now() };
-        setIsPlaying(state.isPlaying);
-        setCurrentTimeMs(state.positionMs);
-        if (state.durationMs > 0) {
-          durationRef.current = state.durationMs;
-          setDurationMs(state.durationMs);
-        }
-      }, () => {});
+      void nativeAudioGetState().then(
+        (state) => {
+          anchorRef.current = { posMs: state.positionMs, atMs: performance.now() };
+          setIsPlaying(state.isPlaying);
+          playbackClock.setTime(state.positionMs);
+          if (state.durationMs > 0) {
+            durationRef.current = state.durationMs;
+            playbackClock.setDuration(state.durationMs);
+          }
+        },
+        () => {},
+      );
     };
     document.addEventListener('visibilitychange', sync);
     return () => document.removeEventListener('visibilitychange', sync);
@@ -303,7 +336,7 @@ export function useAudioPlayer({
 
   const play = useCallback(() => {
     if (nativeModeRef.current) {
-      if (!payload) {
+      if (!payloadRef.current) {
         autoplayNextRef.current = true;
         setToken((t) => t + 1);
         return;
@@ -315,7 +348,7 @@ export function useAudioPlayer({
     }
     const audio = audioRef.current;
     if (!audio) return;
-    if (!payload) {
+    if (!payloadRef.current) {
       autoplayNextRef.current = true;
       setToken((t) => t + 1);
       return;
@@ -327,7 +360,7 @@ export function useAudioPlayer({
         () => setIsPlaying(false),
       );
     }
-  }, [payload, autoplayNextRef]);
+  }, [autoplayNextRef]);
 
   const pause = useCallback(() => {
     if (nativeModeRef.current) void nativeAudioPause();
@@ -336,13 +369,13 @@ export function useAudioPlayer({
   }, []);
 
   const toggle = useCallback(() => {
-    if (isPlaying) pause();
+    if (isPlayingRef.current) pause();
     else play();
-  }, [isPlaying, pause, play]);
+  }, [pause, play]);
 
   const seekTo = useCallback((ms: number) => {
     const target = Math.max(0, ms);
-    setCurrentTimeMs(target);
+    playbackClock.setTime(target);
     if (nativeModeRef.current) {
       anchorRef.current = { posMs: target, atMs: performance.now() };
       void nativeAudioSeek(target);
@@ -358,31 +391,40 @@ export function useAudioPlayer({
     setToken((t) => t + 1);
   }, [autoplayNextRef]);
 
+  const onPlay = useCallback(() => setIsPlaying(true), []);
+  const onPause = useCallback(() => setIsPlaying(false), []);
+
   const onLoadedMetadata = useCallback(() => {
     const audio = audioRef.current;
     if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
       const ms = Math.round(audio.duration * 1000);
       durationRef.current = ms;
-      setDurationMs(ms);
+      playbackClock.setDuration(ms);
     }
   }, []);
 
-  return {
-    audioProps: {
+  const audioProps = useMemo(
+    () => ({
       ref: audioRef,
-      onPlay: () => setIsPlaying(true),
-      onPause: () => setIsPlaying(false),
+      onPlay,
+      onPause,
       onEnded: handleEnded,
       onLoadedMetadata,
-    },
-    payload,
-    isPlaying,
-    currentTimeMs,
-    durationMs,
-    play,
-    pause,
-    toggle,
-    seekTo,
-    reload,
-  };
+    }),
+    [onPlay, onPause, handleEnded, onLoadedMetadata],
+  );
+
+  return useMemo(
+    () => ({
+      audioProps,
+      payload,
+      isPlaying,
+      play,
+      pause,
+      toggle,
+      seekTo,
+      reload,
+    }),
+    [audioProps, payload, isPlaying, play, pause, toggle, seekTo, reload],
+  );
 }

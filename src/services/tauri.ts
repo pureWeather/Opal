@@ -1,9 +1,24 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type {
-  AudioQuality, AuthAccount, CacheStats, CommentPage, CommentSort, FallbackMatch, HomeFeed, LyricDocument,
-  Platform, PlaybackPayload, Playlist, QrLoginSession, QrLoginStatus, QueueState,
-  SearchResult, Settings, Track,
+  AudioQuality,
+  AuthAccount,
+  CacheStats,
+  CommentPage,
+  CommentSort,
+  FallbackMatch,
+  HomeFeed,
+  LyricDocument,
+  Platform,
+  PlaybackPayload,
+  Playlist,
+  QrLoginSession,
+  QrLoginStatus,
+  QueueState,
+  SearchResult,
+  Settings,
+  Track,
 } from '../types/music';
+import { AsyncDedupeCache } from '../utils/cache';
 
 export const getAccounts = () => invoke<AuthAccount[]>('get_accounts');
 export const startQrLogin = (platform: Platform) =>
@@ -56,25 +71,26 @@ export const searchFallbackCandidates = (track: Track) =>
   invoke<FallbackMatch[]>('search_fallback_candidates', { track });
 export const setManualFallback = (sourceTrack: Track, targetTrack: Track) =>
   invoke<FallbackMatch>('set_manual_fallback', { sourceTrack, targetTrack });
-export const clearFallback = (sourceTrackId: string) => invoke<void>('clear_fallback', { sourceTrackId });
+export const clearFallback = (sourceTrackId: string) =>
+  invoke<void>('clear_fallback', { sourceTrackId });
 
 export const getQueue = () => invoke<QueueState>('get_queue');
 export const setQueue = (items: Track[], currentIndex: number | null = null) =>
   invoke<QueueState>('set_queue', { items, currentIndex });
 export const enqueueNext = (track: Track) => invoke<QueueState>('enqueue_next', { track });
-export const appendQueue = (track: Track) => invoke<QueueState>('append_queue', { track });
 export const removeFromQueue = (index: number) => invoke<QueueState>('remove_from_queue', { index });
-export const reorderQueue = (from: number, to: number) => invoke<QueueState>('reorder_queue', { from, to });
+export const reorderQueue = (from: number, to: number) =>
+  invoke<QueueState>('reorder_queue', { from, to });
 export const setQueueIndex = (index: number) => invoke<QueueState>('set_queue_index', { index });
-export const queueNext = (autoAdvance = false) => invoke<QueueState>('queue_next', { autoAdvance });
+export const queueNext = (autoAdvance = false) =>
+  invoke<QueueState>('queue_next', { autoAdvance });
 export const queuePrev = () => invoke<QueueState>('queue_prev');
-export const toggleShuffle = () => invoke<QueueState>('toggle_shuffle');
-export const cycleRepeat = () => invoke<QueueState>('cycle_repeat');
 export const cyclePlaybackMode = () => invoke<QueueState>('cycle_playback_mode');
 export const getRecentTracks = () => invoke<Track[]>('get_recent_tracks');
 
 export const getSettings = () => invoke<Settings>('get_settings');
-export const updateSettings = (settings: Settings) => invoke<Settings>('update_settings', { settings });
+export const updateSettings = (settings: Settings) =>
+  invoke<Settings>('update_settings', { settings });
 export const getCacheStats = () => invoke<CacheStats>('get_cache_stats');
 export const clearCache = () => invoke<void>('clear_cache');
 export const pickCacheDir = (): Promise<string | null> =>
@@ -85,7 +101,8 @@ export const setCacheDir = (path: string | null): Promise<CacheStats> =>
     : Promise.reject(new Error('仅桌面端支持更改缓存目录'));
 export const openCacheDir = (): Promise<void> =>
   isTauri() ? invoke<void>('open_cache_dir') : Promise.resolve();
-export const exportBackup = (includeCookies = false) => invoke<string>('export_backup', { includeCookies });
+export const exportBackup = (includeCookies = false) =>
+  invoke<string>('export_backup', { includeCookies });
 export const importBackup = (json: string, includeCookies = false) =>
   invoke<void>('import_backup', { json, includeCookies });
 
@@ -102,15 +119,10 @@ export interface MediaMetadataInput {
 export const syncMediaMetadata = (meta: MediaMetadataInput) =>
   isTauri() ? invoke<void>('sync_media_metadata', { ...meta }) : Promise.resolve();
 
-const coverProxyCache = new Map<string, string>();
-export const getCoverProxyUrl = async (url: string): Promise<string> => {
-  if (!isTauri() || !url.startsWith('http')) return url;
-  const cached = coverProxyCache.get(url);
-  if (cached) return cached;
-  const resolved = await invoke<string>('get_cover_proxy_url', { url });
-  if (coverProxyCache.size > 160) coverProxyCache.clear();
-  coverProxyCache.set(url, resolved);
-  return resolved;
+const coverProxyCache = new AsyncDedupeCache<string, string>(160);
+export const getCoverProxyUrl = (url: string): Promise<string> => {
+  if (!isTauri() || !url.startsWith('http')) return Promise.resolve(url);
+  return coverProxyCache.getOrLoad(url, () => invoke<string>('get_cover_proxy_url', { url }));
 };
 
 export const nativeSetStatusBarStyle = (lightIcons: boolean) =>

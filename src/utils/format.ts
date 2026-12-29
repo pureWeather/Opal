@@ -2,6 +2,21 @@ import type { AudioQuality, Platform, Track } from '../types/music';
 
 export const platformName = (p: Platform) => (p === 'netease' ? '网易云' : 'QQ音乐');
 
+export const PLATFORM_OPTIONS: readonly { key: Platform; label: string }[] = [
+  { key: 'netease', label: '网易云' },
+  { key: 'qqmusic', label: 'QQ音乐' },
+];
+
+export const FILTERS: readonly { key: 'all' | Platform; label: string }[] = [
+  { key: 'all', label: '全部' },
+  ...PLATFORM_OPTIONS,
+];
+
+export function formatError(err: unknown, fallback = ''): string {
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '');
+  return msg.trim() || fallback;
+}
+
 export function formatTime(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
