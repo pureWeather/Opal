@@ -1,30 +1,30 @@
 import { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
 import * as api from '../services/tauri';
-import { useApp } from '../state/store';
+import { usePlaybackActions, usePlaybackState } from '../state/store';
 import type { Platform, Playlist, Track } from '../types/music';
 import { Cover, EmptyState, PlatformDot } from '../components/Cover';
 import { PlaylistSkeleton } from '../components/Skeletons';
 import { TrackRow } from '../components/TrackRow';
+import { AsyncDedupeCache } from '../utils/cache';
 import { formatCount, platformName } from '../utils/format';
 import { BackButton } from './BackButton';
+import { usePlayFromList } from './useHeroTracks';
 
-const playlistCache = new Map<string, [Playlist, Track[]]>();
-
-function rememberPlaylist(key: string, value: [Playlist, Track[]]) {
-  if (playlistCache.has(key)) playlistCache.delete(key);
-  playlistCache.set(key, value);
-  if (playlistCache.size > 16) {
-    const oldest = playlistCache.keys().next().value;
-    if (oldest) playlistCache.delete(oldest);
-  }
-}
+const EMPTY_TRACKS: Track[] = [];
+const playlistCache = new AsyncDedupeCache<string, [Playlist, Track[]]>(16);
 
 export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: string }) {
-  const app = useApp();
+  const { currentTrack, liked } = usePlaybackState();
+  const { playTrack, enqueueNextTrack, toggleLike } = usePlaybackActions();
   const cacheKey = `${platform}:${rawId}`;
-  const [data, setData] = useState<[Playlist, Track[]] | null>(() => playlistCache.get(cacheKey) ?? null);
+  const [data, setData] = useState<[Playlist, Track[]] | null>(
+    () => playlistCache.peek(cacheKey) ?? null,
+  );
   const [loading, setLoading] = useState(() => !playlistCache.has(cacheKey));
+
+  const tracks = data?.[1] ?? EMPTY_TRACKS;
+  const handlePlay = usePlayFromList(tracks);
 
   useEffect(() => {
     const cached = playlistCache.get(cacheKey);
@@ -36,17 +36,18 @@ export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: s
     let alive = true;
     setLoading(true);
     setData(null);
-    api.getPlaylistDetail(platform, rawId).then(
-      (d) => {
-        rememberPlaylist(cacheKey, d);
-        if (!alive) return;
-        setData(d);
-        setLoading(false);
-      },
-      () => {
-        if (alive) setLoading(false);
-      },
-    );
+    playlistCache
+      .getOrLoad(cacheKey, () => api.getPlaylistDetail(platform, rawId))
+      .then(
+        (d) => {
+          if (!alive) return;
+          setData(d);
+          setLoading(false);
+        },
+        () => {
+          if (alive) setLoading(false);
+        },
+      );
     return () => {
       alive = false;
     };
@@ -74,7 +75,7 @@ export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: s
     );
   }
 
-  const [playlist, tracks] = data;
+  const [playlist] = data;
 
   return (
     <div className="page playlist-page">
@@ -84,7 +85,7 @@ export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: s
 
       <div key={cacheKey} className="stage-enter">
         <header className="pl-head">
-          <Cover url={playlist.coverUrl} className="pl-head-cover" iconSize={36} />
+          <Cover url={playlist.coverUrl} className="pl-head-cover" iconSize={36} loading="eager" />
           <div className="pl-head-text min0">
             <h1 className="pl-head-title clamp2">{playlist.name}</h1>
             <p className="pl-head-meta ellipsis">
@@ -99,7 +100,7 @@ export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: s
                 type="button"
                 className="pill-btn"
                 disabled={!tracks.length}
-                onClick={() => tracks.length && app.playTrack(tracks[0], tracks)}
+                onClick={() => tracks.length && playTrack(tracks[0], tracks)}
               >
                 <Play size={12} fill="currentColor" />
                 播放全部
@@ -118,11 +119,11 @@ export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: s
                 key={`${track.id}-${i}`}
                 track={track}
                 index={i + 1}
-                active={app.currentTrack?.id === track.id}
-                liked={app.liked.has(track.id)}
-                onPlay={(t) => app.playTrack(t, tracks)}
-                onNext={app.enqueueNextTrack}
-                onLike={app.toggleLike}
+                active={currentTrack?.id === track.id}
+                liked={liked.has(track.id)}
+                onPlay={handlePlay}
+                onNext={enqueueNextTrack}
+                onLike={toggleLike}
               />
             ))}
           </ul>
@@ -133,3 +134,5 @@ export function PlaylistPage({ platform, rawId }: { platform: Platform; rawId: s
     </div>
   );
 }
+
+export default PlaylistPage;

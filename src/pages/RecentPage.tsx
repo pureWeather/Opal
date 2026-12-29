@@ -1,19 +1,20 @@
 import { useEffect } from 'react';
 import { History } from 'lucide-react';
-import { useApp } from '../state/store';
+import { useLibrary, usePlaybackActions, usePlaybackState } from '../state/store';
 import { EmptyState } from '../components/Cover';
 import { TrackRow } from '../components/TrackRow';
 import { BackButton } from './BackButton';
+import { usePlayFromList } from './useHeroTracks';
 
 export function RecentPage() {
-  const app = useApp();
-  const { refreshRecent } = app;
+  const { recent, refreshRecent } = useLibrary();
+  const { currentTrack, liked } = usePlaybackState();
+  const { enqueueNextTrack, toggleLike } = usePlaybackActions();
+  const handlePlay = usePlayFromList(recent);
 
   useEffect(() => {
     refreshRecent();
   }, [refreshRecent]);
-
-  const recent = app.recent;
 
   return (
     <div className="page">
@@ -29,11 +30,11 @@ export function RecentPage() {
               key={`${track.id}-${i}`}
               track={track}
               index={i + 1}
-              active={app.currentTrack?.id === track.id}
-              liked={app.liked.has(track.id)}
-              onPlay={(t) => app.playTrack(t, recent)}
-              onNext={app.enqueueNextTrack}
-              onLike={app.toggleLike}
+              active={currentTrack?.id === track.id}
+              liked={liked.has(track.id)}
+              onPlay={handlePlay}
+              onNext={enqueueNextTrack}
+              onLike={toggleLike}
             />
           ))}
         </ul>
@@ -43,3 +44,5 @@ export function RecentPage() {
     </div>
   );
 }
+
+export default RecentPage;

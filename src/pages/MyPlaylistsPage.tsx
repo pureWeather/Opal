@@ -1,34 +1,44 @@
 import { useEffect, useState } from 'react';
 import { Heart, Play, RefreshCw } from 'lucide-react';
-import { useApp, type Filter } from '../state/store';
+import {
+  useLibrary,
+  usePlaybackActions,
+  usePlaybackState,
+  useUIActions,
+  type Filter,
+} from '../state/store';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { EmptyState } from '../components/Cover';
 import { PlaylistCard } from '../components/PlaylistCard';
-
-const FILTERS: { key: Filter; label: string }[] = [
-  { key: 'all', label: '全部' },
-  { key: 'netease', label: '网易云' },
-  { key: 'qqmusic', label: 'QQ音乐' },
-];
+import { FILTERS } from '../utils/format';
+import { useOpenPlaylistCard } from './useHeroTracks';
 
 export function MyPlaylistsPage() {
-  const app = useApp();
-  const [filter, setFilter] = useState<Filter>(app.filter);
+  const { accounts, filter: globalFilter, playlists, ensurePlaylists, refreshPlaylists } = useLibrary();
+  const { liked } = usePlaybackState();
+  const { playTrack } = usePlaybackActions();
+  const { openDialog, showToast } = useUIActions();
+  const handleOpenPlaylist = useOpenPlaylistCard();
+  const [filter, setFilter] = useState<Filter>(globalFilter);
 
   useEffect(() => {
-    setFilter(app.filter);
-  }, [app.filter]);
+    setFilter(globalFilter);
+  }, [globalFilter]);
 
-  const logged = app.accounts.some((a) => a.isLoggedIn);
-  const likedList = [...app.liked.values()];
-  const filtered = filter === 'all' ? app.playlists : app.playlists.filter((p) => p.platform === filter);
+  useEffect(() => {
+    ensurePlaylists();
+  }, [ensurePlaylists]);
+
+  const logged = accounts.some((a) => a.isLoggedIn);
+  const likedList = [...liked.values()];
+  const filtered = filter === 'all' ? playlists : playlists.filter((p) => p.platform === filter);
 
   const playLiked = () => {
     if (!likedList.length) {
-      app.showToast('还没有喜欢的歌曲');
+      showToast('还没有喜欢的歌曲');
       return;
     }
-    app.playTrack(likedList[0], likedList);
+    playTrack(likedList[0], likedList);
   };
 
   return (
@@ -43,7 +53,7 @@ export function MyPlaylistsPage() {
             className="icon-btn"
             aria-label="刷新歌单"
             title="刷新歌单"
-            onClick={app.refreshPlaylists}
+            onClick={refreshPlaylists}
           >
             <RefreshCw size={16} />
           </button>
@@ -69,26 +79,23 @@ export function MyPlaylistsPage() {
         <EmptyState
           text="登录后查看你的歌单"
           actionLabel="登录账号"
-          onAction={() => app.openDialog('account')}
+          onAction={() => openDialog('account')}
         />
       ) : filtered.length ? (
         <div key={filter} className="pl-grid stage-enter">
           {filtered.map((pl) => (
-            <PlaylistCard
-              key={pl.id}
-              playlist={pl}
-              showMeta
-              onOpen={(p) => app.navigate({ kind: 'playlist', platform: p.platform, rawId: p.rawId })}
-            />
+            <PlaylistCard key={pl.id} playlist={pl} showMeta onOpen={handleOpenPlaylist} />
           ))}
         </div>
       ) : (
         <EmptyState
           text="还没有歌单"
           actionLabel={filter === 'all' ? '刷新' : undefined}
-          onAction={filter === 'all' ? app.refreshPlaylists : undefined}
+          onAction={filter === 'all' ? refreshPlaylists : undefined}
         />
       )}
     </div>
   );
 }
+
+export default MyPlaylistsPage;

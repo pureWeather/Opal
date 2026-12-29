@@ -1,14 +1,17 @@
 import { BarChart3 } from 'lucide-react';
-import { useApp } from '../state/store';
+import { useLibrary, useUIActions } from '../state/store';
 import { EmptyState } from '../components/Cover';
 import { PlaylistCard } from '../components/PlaylistCard';
 import { PlaylistGridSkeleton } from '../components/Skeletons';
 import { BackButton } from './BackButton';
+import { useOpenPlaylistCard } from './useHeroTracks';
 
 export function ChartsPage() {
-  const app = useApp();
-  const charts = app.feed?.charts ?? [];
-  const showSkeleton = app.feedRefreshing || (!charts.length && app.feedLoading);
+  const { feed, feedLoading, feedRefreshing, filter } = useLibrary();
+  const { openDialog } = useUIActions();
+  const handleOpenPlaylist = useOpenPlaylistCard();
+  const charts = feed?.charts ?? [];
+  const showSkeleton = feedRefreshing || (!charts.length && feedLoading);
 
   return (
     <div className="page">
@@ -19,23 +22,21 @@ export function ChartsPage() {
       {showSkeleton ? (
         <PlaylistGridSkeleton count={10} />
       ) : charts.length ? (
-        <div key={app.filter} className="pl-grid stage-enter">
+        <div key={filter} className="pl-grid stage-enter">
           {charts.map((pl) => (
-            <PlaylistCard
-              key={pl.id}
-              playlist={pl}
-              onOpen={(p) => app.navigate({ kind: 'playlist', platform: p.platform, rawId: p.rawId })}
-            />
+            <PlaylistCard key={pl.id} playlist={pl} onOpen={handleOpenPlaylist} />
           ))}
         </div>
       ) : (
         <EmptyState
           text="暂无榜单"
           actionLabel="登录账号"
-          onAction={() => app.openDialog('account')}
+          onAction={() => openDialog('account')}
           icon={<BarChart3 size={20} />}
         />
       )}
     </div>
   );
 }
+
+export default ChartsPage;

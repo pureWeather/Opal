@@ -1,7 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import * as api from '../services/tauri';
-import { useApp } from '../state/store';
+import {
+  useOverlay,
+  usePlaybackActions,
+  usePlaybackState,
+  useUIActions,
+} from '../state/store';
 import type { FallbackMatch } from '../types/music';
 import { Modal } from '../components/Modal';
 import { Cover, PlatformDot } from '../components/Cover';
@@ -9,19 +14,23 @@ import { FallbackSkeleton } from '../components/Skeletons';
 import { artistNames, formatTime, platformName } from '../utils/format';
 
 export function FallbackDialog() {
-  const app = useApp();
-  const track = app.currentTrack;
-  const open = app.dialog === 'fallback';
+  const { dialog } = useOverlay();
+  const { currentTrack: track, payload } = usePlaybackState();
+  const { reloadPlayback } = usePlaybackActions();
+  const { closeDialog, showToast } = useUIActions();
+
+  const open = dialog === 'fallback';
   const trackId = track?.id ?? null;
+  const trackRef = useRef(track);
+  trackRef.current = track;
   const [candidates, setCandidates] = useState<FallbackMatch[] | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!open || !trackId) return;
+    const source = trackRef.current;
+    if (!open || !trackId || !source) return;
     let alive = true;
     setCandidates(null);
-    const source = app.currentTrack;
-    if (!source) return;
     api.searchFallbackCandidates(source).then(
       (list) => {
         if (alive) setCandidates(list);
@@ -33,10 +42,9 @@ export function FallbackDialog() {
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, trackId]);
 
-  const manual = app.payload?.fallbackMatch?.manual ?? false;
+  const manual = payload?.fallbackMatch?.manual ?? false;
 
   const apply = (match: FallbackMatch) => {
     if (!track) return;
@@ -44,13 +52,13 @@ export function FallbackDialog() {
     api.setManualFallback(track, match.targetTrack).then(
       () => {
         setBusy(false);
-        app.closeDialog();
-        app.showToast('已切换音源');
-        app.reloadPlayback();
+        closeDialog();
+        showToast('已切换音源');
+        reloadPlayback();
       },
       () => {
         setBusy(false);
-        app.showToast('切换失败');
+        showToast('切换失败');
       },
     );
   };
@@ -61,19 +69,19 @@ export function FallbackDialog() {
     api.clearFallback(track.id).then(
       () => {
         setBusy(false);
-        app.closeDialog();
-        app.showToast('已清除换源');
-        app.reloadPlayback();
+        closeDialog();
+        showToast('已清除换源');
+        reloadPlayback();
       },
       () => {
         setBusy(false);
-        app.showToast('清除失败');
+        showToast('清除失败');
       },
     );
   };
 
   return (
-    <Modal open={open} title="换源" onClose={app.closeDialog} className="modal-wide">
+    <Modal open={open} title="换源" onClose={closeDialog} className="modal-wide">
       {track && (
         <div className="fb-source">
           <Cover url={track.coverUrl} className="fb-source-cover" iconSize={16} />
@@ -123,3 +131,5 @@ export function FallbackDialog() {
     </Modal>
   );
 }
+
+export default FallbackDialog;
