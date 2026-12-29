@@ -50,8 +50,27 @@ const MAX_BACK_STACK = 16;
 export type DialogName = 'account' | 'fallback' | 'settings' | 'update';
 export type PlaybackMode = 'list' | 'single' | 'shuffle';
 export type CoverStyle = 'square' | 'vinyl' | 'disc';
+export type SeekbarStyle = 'capsule' | 'line' | 'wave' | 'bars';
+
+export const SEEKBAR_STYLE_LABEL: Record<SeekbarStyle, string> = {
+  capsule: '极简胶囊',
+  line: '经典细线',
+  wave: '律动波浪',
+  bars: '声波刻度',
+};
 
 const COVER_STYLE_KEY = 'musicpe.coverStyle';
+const SEEKBAR_STYLE_KEY = 'musicpe.seekbarStyle';
+
+function readSeekbarStyle(): SeekbarStyle {
+  try {
+    const raw = window.localStorage.getItem(SEEKBAR_STYLE_KEY);
+    if (raw === 'capsule' || raw === 'line' || raw === 'wave' || raw === 'bars') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'wave';
+}
 
 function readCoverStyle(): CoverStyle {
   try {
@@ -140,6 +159,8 @@ export interface AppStore {
   cyclePlaybackMode: () => void;
   coverStyle: CoverStyle;
   setCoverStyle: (style: CoverStyle) => void;
+  seekbarStyle: SeekbarStyle;
+  setSeekbarStyle: (style: SeekbarStyle) => void;
   reloadPlayback: () => void;
 
   settings: Settings;
@@ -224,7 +245,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [lyricLoading, setLyricLoading] = useState(false);
   const [liked, setLiked] = useState<Map<string, Track>>(new Map());
   const [coverStyle, setCoverStyleState] = useState<CoverStyle>(readCoverStyle);
+  const [seekbarStyle, setSeekbarStyleState] = useState<SeekbarStyle>(readSeekbarStyle);
   const [immersive, setImmersive] = useState(false);
+
+  const setSeekbarStyle = useCallback((style: SeekbarStyle) => {
+    setSeekbarStyleState(style);
+    try {
+      window.localStorage.setItem(SEEKBAR_STYLE_KEY, style);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const setCoverStyle = useCallback((style: CoverStyle) => {
     setCoverStyleState(style);
@@ -885,6 +916,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     cyclePlaybackMode,
     coverStyle,
     setCoverStyle,
+    seekbarStyle,
+    setSeekbarStyle,
     reloadPlayback: player.reload,
     settings,
     patchSettings,

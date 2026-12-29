@@ -304,6 +304,8 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
                   durationMs={app.durationMs}
                   playing={app.isPlaying && open}
                   reducedMotion={app.reducedMotion}
+                  variant={app.seekbarStyle}
+                  seed={resolved.id}
                   onSeek={app.seekTo}
                 />
                 <div className="imm-times tnum">

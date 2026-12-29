@@ -118,6 +118,8 @@ export function PlayerCapsule() {
               durationMs={app.durationMs}
               playing={app.isPlaying && !app.immersive}
               reducedMotion={app.reducedMotion}
+              variant={app.seekbarStyle}
+              seed={resolved.id}
               onSeek={app.seekTo}
             />
             <span className="time tnum">{formatTime(app.durationMs)}</span>

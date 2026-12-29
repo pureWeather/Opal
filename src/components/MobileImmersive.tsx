@@ -22,6 +22,7 @@ import { AlbumCoverStage, CoverStyleMenu, PlaybackModeIcon } from './AlbumCoverS
 import { FluidCoverCanvas } from './FluidCoverCanvas';
 import { DepthLyricsView } from './DepthLyricsView';
 import { SquigglySeekbar } from './SquigglySeekbar';
+import { MorphToggleIcon } from './MotionPrimitives';
 import { Cover } from './Cover';
 import { QueueList } from './QueueList';
 import { QualityMenu } from './QualityMenu';
@@ -222,6 +223,7 @@ export function MobileImmersive({ open }: { open: boolean }) {
   const resolved = app.payload?.resolvedTrack ?? track;
   const cover = resolved.coverUrl ?? track.coverUrl;
   const liked = app.liked.has(resolved.id);
+  const hasTranslation = Boolean(app.lyric?.hasTranslation);
   const restMs = Math.max(0, app.durationMs - app.currentTimeMs);
   const upcoming = Math.max(0, app.queue.items.length - (app.queue.currentIndex ?? -1) - 1);
   const lines = app.lyric?.lines ?? [];
@@ -253,6 +255,8 @@ export function MobileImmersive({ open }: { open: boolean }) {
       durationMs={app.durationMs}
       playing={app.isPlaying && open}
       reducedMotion={app.reducedMotion}
+      variant={app.seekbarStyle}
+      seed={resolved.id}
       onSeek={app.seekTo}
     />
   );
@@ -264,11 +268,11 @@ export function MobileImmersive({ open }: { open: boolean }) {
       aria-label={app.isPlaying ? '暂停' : '播放'}
       onClick={app.togglePlay}
     >
-      {app.isPlaying ? (
-        <Pause size={26} fill="currentColor" />
-      ) : (
-        <Play size={26} fill="currentColor" className="m-play-glyph" />
-      )}
+      <MorphToggleIcon
+        active={app.isPlaying}
+        activeIcon={<Pause size={34} fill="currentColor" />}
+        inactiveIcon={<Play size={34} fill="currentColor" className="m-play-glyph" />}
+      />
     </button>
   );
 
@@ -303,7 +307,7 @@ export function MobileImmersive({ open }: { open: boolean }) {
           {sub === 'lyrics' && (
             <button
               type="button"
-              className={`m-imm-btn text${showTranslation ? ' on' : ''}`}
+              className={`m-imm-btn text${showTranslation ? ' on' : ''}${hasTranslation ? '' : ' dim'}`}
               aria-label="切换译文"
               aria-pressed={showTranslation}
               onClick={() => setShowTranslation((v) => !v)}
@@ -385,25 +389,25 @@ export function MobileImmersive({ open }: { open: boolean }) {
             <div className="m-ctrls">
               <button
                 type="button"
-                className="m-play"
+                className="m-play sub"
                 aria-label={`播放模式：${PLAYBACK_MODE_LABEL[app.playbackMode]}`}
                 title={PLAYBACK_MODE_LABEL[app.playbackMode]}
                 onClick={app.cyclePlaybackMode}
               >
-                <PlaybackModeIcon mode={app.playbackMode} size={17} />
+                <PlaybackModeIcon mode={app.playbackMode} size={19} />
               </button>
               <button type="button" className="m-play" aria-label="上一首" onClick={app.prev}>
-                <SkipBack size={22} fill="currentColor" />
+                <SkipBack size={25} fill="currentColor" />
               </button>
               {mainPlay}
               <button type="button" className="m-play" aria-label="下一首" onClick={app.next}>
-                <SkipForward size={22} fill="currentColor" />
+                <SkipForward size={25} fill="currentColor" />
               </button>
               <CoverStyleMenu
                 value={app.coverStyle}
                 reducedMotion={app.reducedMotion}
                 onSelect={app.setCoverStyle}
-                buttonClassName="m-play"
+                buttonClassName="m-play sub"
               />
             </div>
           </div>
@@ -433,11 +437,11 @@ export function MobileImmersive({ open }: { open: boolean }) {
               </div>
               <div className="m-ctrls sm">
                 <button type="button" className="m-play" aria-label="上一首" onClick={app.prev}>
-                  <SkipBack size={20} fill="currentColor" />
+                  <SkipBack size={24} fill="currentColor" />
                 </button>
                 {mainPlay}
                 <button type="button" className="m-play" aria-label="下一首" onClick={app.next}>
-                  <SkipForward size={20} fill="currentColor" />
+                  <SkipForward size={24} fill="currentColor" />
                 </button>
               </div>
             </div>

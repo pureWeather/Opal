@@ -8,7 +8,11 @@ import {
   type LxSourceView,
 } from '../services/lxSources';
 import { useLxSources } from '../hooks/useLxSources';
-import { useApp } from '../state/store';
+import {
+  SEEKBAR_STYLE_LABEL,
+  useApp,
+  type SeekbarStyle,
+} from '../state/store';
 import type { AudioQuality } from '../types/music';
 import { Modal } from '../components/Modal';
 import { QUALITY_LABEL, QUALITY_ORDER } from '../utils/format';
@@ -21,6 +25,133 @@ const LX_PLATFORM_LABEL: Record<string, string> = {
   mg: '咪咕',
   local: '本地',
 };
+
+const SEEKBAR_STYLES: SeekbarStyle[] = ['capsule', 'line', 'wave', 'bars'];
+
+const PREVIEW_W = 156;
+const PREVIEW_H = 18;
+const PREVIEW_MID = PREVIEW_H / 2;
+const PREVIEW_X = PREVIEW_W * 0.58;
+
+const PREVIEW_WAVE = (() => {
+  const points: string[] = [`M 0 ${PREVIEW_MID}`];
+  for (let x = 2; x <= PREVIEW_X; x += 2) {
+    const env = Math.max(0, Math.min(1, x / 10, (PREVIEW_X - x) / 10 + 0.15));
+    const y = PREVIEW_MID + Math.sin((x / 25) * Math.PI * 2) * 2.35 * env;
+    points.push(`L ${x} ${y.toFixed(2)}`);
+  }
+  points.push(`L ${PREVIEW_X.toFixed(1)} ${PREVIEW_MID}`);
+  return points.join(' ');
+})();
+
+const PREVIEW_BARS = (() => {
+  const count = 28;
+  const pitch = PREVIEW_W / count;
+  const barWidth = pitch * 0.56;
+  let s = 7;
+  const raw: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    s = (s * 1103515245 + 12345) & 0x7fffffff;
+    raw.push(s / 0x7fffffff);
+  }
+  const smooth = (src: number[]) =>
+    src.map((v, i) => v * 0.6 + ((src[i - 1] ?? v) + (src[i + 1] ?? v)) * 0.2);
+  const soft = smooth(smooth(raw));
+  let min = Infinity;
+  let max = -Infinity;
+  for (const v of soft) {
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  const span = max - min || 1;
+  return soft.map((v, i) => {
+    const h = (0.22 + ((v - min) / span) * 0.74) * PREVIEW_H;
+    return {
+      key: i,
+      x: i * pitch + (pitch - barWidth) / 2,
+      y: PREVIEW_MID - h / 2,
+      width: barWidth,
+      height: h,
+    };
+  });
+})();
+
+function SeekbarPreview({ variant }: { variant: SeekbarStyle }) {
+  return (
+    <svg
+      className="set-seek-preview"
+      width="100%"
+      height="18"
+      viewBox={`0 0 ${PREVIEW_W} ${PREVIEW_H}`}
+      aria-hidden="true"
+    >
+      {variant === 'capsule' && (
+        <>
+          <rect x="0" y="7" width={PREVIEW_W} height="4" rx="2" fill="currentColor" fillOpacity="0.16" />
+          <rect x="0" y="7" width={PREVIEW_X} height="4" rx="2" fill="currentColor" />
+        </>
+      )}
+      {variant === 'line' && (
+        <>
+          <line
+            x1="0"
+            y1={PREVIEW_MID}
+            x2={PREVIEW_W}
+            y2={PREVIEW_MID}
+            stroke="currentColor"
+            strokeOpacity="0.16"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
+          <line
+            x1="0"
+            y1={PREVIEW_MID}
+            x2={PREVIEW_X}
+            y2={PREVIEW_MID}
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
+          <circle cx={PREVIEW_X} cy={PREVIEW_MID} r="3.4" fill="currentColor" />
+        </>
+      )}
+      {variant === 'wave' && (
+        <>
+          <path
+            d={`M ${PREVIEW_X.toFixed(1)} ${PREVIEW_MID} L ${PREVIEW_W} ${PREVIEW_MID}`}
+            fill="none"
+            stroke="currentColor"
+            strokeOpacity="0.16"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+          />
+          <path
+            d={PREVIEW_WAVE}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx={PREVIEW_X} cy={PREVIEW_MID} r="3.2" fill="currentColor" />
+        </>
+      )}
+      {variant === 'bars' &&
+        PREVIEW_BARS.map((b) => (
+          <rect
+            key={b.key}
+            x={b.x}
+            y={b.y}
+            width={b.width}
+            height={b.height}
+            rx="1"
+            fill="currentColor"
+            fillOpacity={b.x + b.width / 2 <= PREVIEW_X ? 1 : 0.16}
+          />
+        ))}
+    </svg>
+  );
+}
 
 function lxStatusLabel(source: LxSourceView): string {
   if (!source.enabled) return '已停用';
@@ -117,6 +248,28 @@ export function SettingsDialog() {
           ))}
         </select>
       </div>
+
+      <fieldset className="set-block set-seek-field">
+        <legend className="set-legend">进度条样式</legend>
+        <div className="set-seek-grid">
+          {SEEKBAR_STYLES.map((id) => {
+            const active = app.seekbarStyle === id;
+            return (
+              <label key={id} className={`set-seek-card${active ? ' active' : ''}`}>
+                <input
+                  type="radio"
+                  name="seekbarStyle"
+                  value={id}
+                  checked={active}
+                  onChange={() => app.setSeekbarStyle(id)}
+                />
+                <SeekbarPreview variant={id} />
+                <span className="set-seek-name">{SEEKBAR_STYLE_LABEL[id]}</span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
 
       <div className="set-block">
         <div className="set-row">

@@ -1236,13 +1236,24 @@ input[type='range']::-moz-range-thumb {
   flex: none;
 }
 
-/* ============ SVG 波浪进度条 ============ */
+/* ============ 进度条（4 套可配置样式） ============ */
 .seekbar {
   position: relative;
+  display: grid;
+  align-items: center;
   width: 100%;
+  height: 22px;
   min-width: 40px;
+  border-radius: 999px;
   cursor: pointer;
   touch-action: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.seekbar:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--seek-played) 55%, transparent);
+  outline-offset: 3px;
 }
 
 .seekbar svg {
@@ -1257,6 +1268,7 @@ input[type='range']::-moz-range-thumb {
   stroke-linejoin: round;
 }
 
+/* ---- 律动波浪 ---- */
 .seek-rest {
   stroke: var(--seek-rest);
   stroke-width: 1.75;
@@ -1278,6 +1290,120 @@ input[type='range']::-moz-range-thumb {
 .seekbar:hover .seek-dot,
 .seekbar.dragging .seek-dot {
   transform: scale(1.42);
+}
+
+/* ---- 极简胶囊 ---- */
+.seek-capsule-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--seek-rest);
+  transition: height 0.22s var(--ease), background 0.22s var(--ease);
+}
+
+.seek-capsule-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--seek-pct, 0%);
+  border-radius: 999px;
+  background: var(--seek-played);
+}
+
+.seekbar:hover .seek-capsule-track {
+  background: color-mix(in srgb, var(--seek-rest) 80%, var(--seek-played));
+}
+
+.seekbar.dragging .seek-capsule-track,
+.seekbar:focus-visible .seek-capsule-track {
+  height: 7px;
+}
+
+/* ---- 经典细线 ---- */
+.seek-line-track {
+  position: relative;
+  width: 100%;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--seek-rest);
+}
+
+.seek-line-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--seek-pct, 0%);
+  border-radius: 999px;
+  background: var(--seek-played);
+}
+
+.seek-line-dot {
+  position: absolute;
+  left: var(--seek-pct, 0%);
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--seek-played);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--seek-played) 36%, transparent);
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(1);
+  transition: transform 0.2s var(--ease);
+}
+
+.seekbar:hover .seek-line-dot,
+.seekbar.dragging .seek-line-dot {
+  transform: translate(-50%, -50%) scale(1.32);
+}
+
+/* ---- 声波刻度 ---- */
+.seek-bars {
+  position: relative;
+  width: 100%;
+  height: 22px;
+}
+
+.seek-bars-layer {
+  display: block;
+  width: 100%;
+}
+
+.seek-bars-rest {
+  position: relative;
+}
+
+.seek-bars-rest rect {
+  fill: var(--seek-rest);
+}
+
+.seek-bars-played {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 calc(100% - var(--seek-pct, 0%)) 0 0);
+}
+
+.seek-bars-played rect {
+  fill: var(--seek-played);
+}
+
+/* ---- 触屏热区与触屏尺寸 ---- */
+@media (pointer: coarse) {
+  .seekbar {
+    height: 28px;
+  }
+
+  .seek-capsule-track {
+    height: 5px;
+  }
+
+  .seekbar.dragging .seek-capsule-track,
+  .seekbar:focus-visible .seek-capsule-track {
+    height: 8px;
+  }
+
+  .seek-line-track {
+    height: 3px;
+  }
 }
 
 /* ============ 队列抽屉（浅色液态玻璃，与底栏同源） ============ */
