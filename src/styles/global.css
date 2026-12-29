@@ -186,7 +186,10 @@ body::-webkit-scrollbar {
   background: linear-gradient(135deg, rgba(15, 23, 42, 0.08), rgba(15, 23, 42, 0.04));
 }
 
-.cover img {
+.cover img,
+.hero-bg-img,
+.daily-hero-bg-img,
+.m-hero-bg-img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -216,12 +219,16 @@ body::-webkit-scrollbar {
 }
 
 /* 液态玻璃 */
-.glass {
+.glass,
+.toast {
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
   backdrop-filter: blur(26px) saturate(180%);
   -webkit-backdrop-filter: blur(26px) saturate(180%);
+}
+
+.glass {
+  box-shadow: var(--glass-shadow);
 }
 
 /* 空态 */
@@ -258,11 +265,7 @@ body::-webkit-scrollbar {
   z-index: 400;
   padding: 9px 18px;
   border-radius: 999px;
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
   box-shadow: 0 14px 36px rgba(15, 23, 42, 0.13), 0 2px 8px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.98);
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
   font-size: 13px;
   font-weight: 540;
   color: var(--text);
@@ -347,14 +350,65 @@ body::-webkit-scrollbar {
   letter-spacing: 0;
 }
 
-.page-sub {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--text-2);
+/* 共享封面流光 Hero 基底（首页 / 每日推荐 / 移动首页复用） */
+.hero,
+.daily-hero,
+.m-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  color: #fff;
+  background: linear-gradient(115deg, var(--ha, #3b4252) 0%, var(--hb, #586377) 58%, var(--hc, #4c566a) 100%);
 }
 
-/* 歌曲行 */
-.track-list {
+.hero-bg,
+.daily-hero-bg,
+.m-hero-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  transform: translateZ(0);
+}
+
+.hero-covers,
+.daily-covers,
+.m-hero-covers {
+  position: absolute;
+  inset: 0;
+}
+
+.hero-play,
+.daily-play,
+.m-hero-play {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--text);
+  font-weight: 640;
+}
+
+.hero.is-clickable,
+.m-hero.is-clickable {
+  cursor: pointer;
+}
+
+.hero-arrow,
+.m-hero-arrow {
+  flex: none;
+  opacity: 0.72;
+  transition: transform 0.26s var(--ease-spring), opacity 0.2s var(--ease);
+}
+
+/* 歌曲行与共享列表基底 */
+.track-list,
+.queue-list,
+.cmt-list,
+.cmt-replies {
   display: flex;
   flex-direction: column;
 }
@@ -366,9 +420,12 @@ body::-webkit-scrollbar {
   gap: 12px;
   padding: 7px 8px;
   border-radius: 12px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
 }
 
-.track-row:hover {
+.track-row:hover,
+.fb-row:hover {
   background: rgba(15, 23, 42, 0.035);
 }
 
@@ -390,13 +447,16 @@ body::-webkit-scrollbar {
   text-align: left;
 }
 
-.track-cover {
+.track-cover,
+.skel-track-cover {
   width: 40px;
   height: 40px;
   border-radius: 9px;
 }
 
-.track-text {
+.track-text,
+.cap-meta,
+.lx-info {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -409,7 +469,8 @@ body::-webkit-scrollbar {
   color: var(--text);
 }
 
-.track-sub {
+.track-sub,
+.listen-artist {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -444,6 +505,7 @@ body::-webkit-scrollbar {
   gap: 8px;
   width: 100%;
   text-align: left;
+  contain: layout style;
 }
 
 .pl-cover {
@@ -462,7 +524,8 @@ body::-webkit-scrollbar {
   border-radius: var(--r-md);
 }
 
-.pl-img::after {
+.pl-img::after,
+.listen-cover::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -480,12 +543,10 @@ body::-webkit-scrollbar {
   gap: 3px;
   padding: 2px 7px;
   border-radius: 8px;
-  background: rgba(17, 24, 39, 0.46);
+  background: rgba(17, 24, 39, 0.62);
   color: #fff;
   font-size: 11px;
   font-weight: 520;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 .pl-hover-play {
@@ -498,10 +559,8 @@ body::-webkit-scrollbar {
   height: 34px;
   padding-left: 2px;
   border-radius: 50%;
-  background: rgba(18, 20, 27, 0.78);
+  background: rgba(18, 20, 27, 0.86);
   color: #fff;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
   opacity: 0;
   transform: translate3d(0, 6px, 0) scale(0.9);
@@ -728,11 +787,6 @@ body::-webkit-scrollbar {
   border-radius: var(--r-md);
 }
 
-.skel-m-tile {
-  height: 92px;
-  border-radius: 18px;
-}
-
 .skel-track-row {
   display: grid;
   grid-template-columns: 26px 40px minmax(0, 1fr) 40px;
@@ -744,12 +798,6 @@ body::-webkit-scrollbar {
 .skel-idx {
   width: 14px;
   margin: 0 auto;
-}
-
-.skel-track-cover {
-  width: 40px;
-  height: 40px;
-  border-radius: 9px;
 }
 
 .skel-dur {
@@ -816,102 +864,6 @@ body::-webkit-scrollbar {
   50% {
     opacity: 0.78;
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spin,
-  .qr-placeholder,
-  .stage-enter,
-  .skel-stage,
-  .skel::after,
-  .lyric-skel-bar {
-    animation: none;
-  }
-  dialog.modal[open],
-  dialog.modal::backdrop,
-  .toast {
-    animation: none;
-  }
-  .page,
-  .imm-cover-wrap,
-  .m-cover-wrap,
-  .pl-cover,
-  .pl-hover-play,
-  .shelf-controls,
-  .queue-row,
-  .listen-item,
-  .listen-like,
-  .seg-thumb,
-  .back-btn,
-  .back-btn svg,
-  .hero.is-clickable,
-  .hero-arrow,
-  .m-hero.is-clickable,
-  .m-hero-arrow,
-  .daily-play,
-  .daily-shuffle,
-  .my-like-play {
-    animation: none;
-    transition: none;
-  }
-  .pl-card:hover .pl-cover,
-  .pl-card:focus-visible .pl-cover,
-  .pl-card:active .pl-cover {
-    transform: none;
-  }
-  .hero.is-clickable:hover .hero-arrow,
-  .m-hero.is-clickable:active .m-hero-arrow,
-  .daily-play:hover,
-  .daily-shuffle:active {
-    transform: none;
-  }
-}
-
-[data-reduced-motion='true'] .spin,
-[data-reduced-motion='true'] .qr-placeholder,
-[data-reduced-motion='true'] .page,
-[data-reduced-motion='true'] .stage-enter,
-[data-reduced-motion='true'] .skel-stage,
-[data-reduced-motion='true'] .skel::after,
-[data-reduced-motion='true'] .lyric-skel-bar,
-[data-reduced-motion='true'] dialog.modal[open],
-[data-reduced-motion='true'] dialog.modal::backdrop,
-[data-reduced-motion='true'] .toast {
-  animation: none;
-}
-
-[data-reduced-motion='true'] .imm-cover-wrap,
-[data-reduced-motion='true'] .m-cover-wrap,
-[data-reduced-motion='true'] .pl-cover,
-[data-reduced-motion='true'] .pl-hover-play,
-[data-reduced-motion='true'] .shelf-controls,
-[data-reduced-motion='true'] .queue-row,
-[data-reduced-motion='true'] .listen-item,
-[data-reduced-motion='true'] .listen-like,
-[data-reduced-motion='true'] .seg-thumb,
-[data-reduced-motion='true'] .back-btn,
-[data-reduced-motion='true'] .back-btn svg,
-[data-reduced-motion='true'] .hero.is-clickable,
-[data-reduced-motion='true'] .hero-arrow,
-[data-reduced-motion='true'] .m-hero.is-clickable,
-[data-reduced-motion='true'] .m-hero-arrow,
-[data-reduced-motion='true'] .daily-play,
-[data-reduced-motion='true'] .daily-shuffle,
-[data-reduced-motion='true'] .my-like-play {
-  transition: none;
-}
-
-[data-reduced-motion='true'] .pl-card:hover .pl-cover,
-[data-reduced-motion='true'] .pl-card:focus-visible .pl-cover,
-[data-reduced-motion='true'] .pl-card:active .pl-cover {
-  transform: none;
-}
-
-[data-reduced-motion='true'] .hero.is-clickable:hover .hero-arrow,
-[data-reduced-motion='true'] .m-hero.is-clickable:active .m-hero-arrow,
-[data-reduced-motion='true'] .daily-play:hover,
-[data-reduced-motion='true'] .daily-shuffle:active {
-  transform: none;
 }
 
 /* ============ 歌曲右键液态玻璃菜单 ============ */
@@ -1050,7 +1002,8 @@ body::-webkit-scrollbar {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
 }
 
-.cmt-head-text {
+.cmt-head-text,
+.my-like-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1063,7 +1016,8 @@ body::-webkit-scrollbar {
   color: var(--text);
 }
 
-.cmt-head-sub {
+.cmt-head-sub,
+.pl-head-meta {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1081,7 +1035,8 @@ body::-webkit-scrollbar {
   border-bottom: 1px solid var(--line);
 }
 
-.cmt-total {
+.cmt-total,
+.cmt-user {
   font-size: 12.5px;
   font-weight: 560;
   color: var(--text-2);
@@ -1105,12 +1060,8 @@ body::-webkit-scrollbar {
   user-select: text;
 }
 
-.cmt-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.cmt-item {
+.cmt-item,
+.cmt-skel-item {
   display: flex;
   align-items: flex-start;
   gap: 11px;
@@ -1118,17 +1069,25 @@ body::-webkit-scrollbar {
   border-bottom: 1px solid var(--line);
 }
 
+.cmt-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 110px;
+}
+
 .cmt-item:last-child {
   border-bottom: 0;
 }
 
-.cmt-avatar {
+.cmt-avatar,
+.cmt-skel-avatar {
   width: 34px;
   height: 34px;
   border-radius: 50%;
+  flex: none;
 }
 
-.cmt-item-main {
+.cmt-item-main,
+.cmt-reply-main {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -1142,12 +1101,6 @@ body::-webkit-scrollbar {
   gap: 10px;
   width: 100%;
   min-width: 0;
-}
-
-.cmt-user {
-  font-size: 12.5px;
-  font-weight: 560;
-  color: var(--text-2);
 }
 
 .cmt-time {
@@ -1225,11 +1178,6 @@ body::-webkit-scrollbar {
   animation: cmt-floor-in 0.2s var(--ease) both;
 }
 
-.cmt-replies {
-  display: flex;
-  flex-direction: column;
-}
-
 .cmt-reply {
   display: flex;
   align-items: flex-start;
@@ -1251,13 +1199,6 @@ body::-webkit-scrollbar {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-}
-
-.cmt-reply-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
 }
 
 .cmt-reply-user {
@@ -1378,21 +1319,6 @@ body::-webkit-scrollbar {
   padding-top: 4px;
 }
 
-.cmt-skel-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-  padding: 15px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.cmt-skel-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  flex: none;
-}
-
 .cmt-skel-lines {
   flex: 1;
   display: flex;
@@ -1432,51 +1358,56 @@ body::-webkit-scrollbar {
   }
 }
 
+/* ============ 统一减弱动效（合并系统偏好与应用开关） ============ */
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
   .toast {
-    transition-duration: 0.1s;
-    transform: translate3d(-50%, 0, 0);
+    transition-duration: 0.1s !important;
+    transform: translate3d(-50%, 0, 0) !important;
   }
-  .track-ctx-menu,
-  .cmt-backdrop,
-  .cmt-drawer,
-  .cmt-floor,
-  .cmt-skel-list {
-    animation: none;
+
+  .pl-row {
+    scroll-snap-type: none !important;
   }
-  .track-ctx-item,
-  .cmt-reply-toggle,
-  .cmt-reply-toggle svg,
-  .cmt-more-btn,
-  .cmt-floor-btn {
-    transition: none;
+
+  .upd-bar {
+    --upd-bar-indeterminate-duration: 8s !important;
   }
-  .cmt-reply-toggle.on svg {
-    transform: none;
-  }
+}
+
+[data-reduced-motion='true'] *,
+[data-reduced-motion='true'] *::before,
+[data-reduced-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+[data-reduced-motion='true'] :is(.pl-card:hover .pl-cover, .pl-card:focus-visible .pl-cover,
+  .pl-card:active .pl-cover, .hero.is-clickable:hover .hero-arrow,
+  .m-hero.is-clickable:active .m-hero-arrow, .daily-play:hover, .daily-shuffle:active,
+  .cmt-reply-toggle.on svg, .queue-row.shift-up, .queue-row.shift-down) {
+  transform: none !important;
 }
 
 [data-reduced-motion='true'] .toast {
-  transition-duration: 0.1s;
-  transform: translate3d(-50%, 0, 0);
+  transition-duration: 0.1s !important;
+  transform: translate3d(-50%, 0, 0) !important;
 }
 
-[data-reduced-motion='true'] .track-ctx-menu,
-[data-reduced-motion='true'] .cmt-backdrop,
-[data-reduced-motion='true'] .cmt-drawer,
-[data-reduced-motion='true'] .cmt-floor,
-[data-reduced-motion='true'] .cmt-skel-list {
-  animation: none;
+[data-reduced-motion='true'] .pl-row {
+  scroll-snap-type: none !important;
 }
 
-[data-reduced-motion='true'] .track-ctx-item,
-[data-reduced-motion='true'] .cmt-reply-toggle,
-[data-reduced-motion='true'] .cmt-reply-toggle svg,
-[data-reduced-motion='true'] .cmt-more-btn,
-[data-reduced-motion='true'] .cmt-floor-btn {
-  transition: none;
-}
-
-[data-reduced-motion='true'] .cmt-reply-toggle.on svg {
-  transform: none;
+[data-reduced-motion='true'] .upd-bar {
+  --upd-bar-indeterminate-duration: 8s !important;
 }
