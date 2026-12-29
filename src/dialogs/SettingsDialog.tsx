@@ -10,12 +10,18 @@ import {
 import { useLxSources } from '../hooks/useLxSources';
 import {
   SEEKBAR_STYLE_LABEL,
-  useApp,
+  useOverlay,
+  usePlaybackActions,
+  usePlaybackState,
+  useReloadAll,
+  useSettings,
+  useUIActions,
+  useUpdater,
   type SeekbarStyle,
 } from '../state/store';
 import type { AudioQuality } from '../types/music';
 import { Modal } from '../components/Modal';
-import { QUALITY_LABEL, QUALITY_ORDER } from '../utils/format';
+import { formatError, QUALITY_LABEL, QUALITY_ORDER } from '../utils/format';
 
 const LX_PLATFORM_LABEL: Record<string, string> = {
   kw: '酷我',
@@ -162,13 +168,27 @@ function lxStatusLabel(source: LxSourceView): string {
 }
 
 export function SettingsDialog() {
-  const app = useApp();
-  const open = app.dialog === 'settings';
+  const { dialog } = useOverlay();
+  const { settings, patchSettings, patchSettingsDebounced } = useSettings();
+  const {
+    appVersion,
+    updateInfo,
+    updateChecking,
+    updateInstalling,
+    updateReady,
+    checkForUpdates,
+  } = useUpdater();
+  const { seekbarStyle } = usePlaybackState();
+  const { setSeekbarStyle } = usePlaybackActions();
+  const { openDialog, closeDialog, showToast } = useUIActions();
+  const reloadAll = useReloadAll();
+
+  const open = dialog === 'settings';
   const fileRef = useRef<HTMLInputElement>(null);
   const jsFileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [lxBusy, setLxBusy] = useState(false);
-  const lxSources = useLxSources();
+  const lxSources = useLxSources(open);
 
   const doImportLx = (file: File) => {
     setLxBusy(true);
@@ -177,17 +197,17 @@ export function SettingsDialog() {
         importLxSource(text).then(
           (meta) => {
             setLxBusy(false);
-            app.showToast(`已导入音源：${meta.name}`);
+            showToast(`已导入音源：${meta.name}`);
           },
           (err) => {
             setLxBusy(false);
-            app.showToast(String(err) || '导入音源失败');
+            showToast(formatError(err, '导入音源失败'));
           },
         );
       },
       () => {
         setLxBusy(false);
-        app.showToast('读取音源文件失败');
+        showToast('读取音源文件失败');
       },
     );
   };
@@ -204,11 +224,11 @@ export function SettingsDialog() {
         a.download = 'opal-backup.json';
         a.click();
         URL.revokeObjectURL(url);
-        app.showToast('备份已导出');
+        showToast('备份已导出');
       },
       () => {
         setBusy(false);
-        app.showToast('导出失败');
+        showToast('导出失败');
       },
     );
   };
@@ -219,27 +239,27 @@ export function SettingsDialog() {
       api.importBackup(text, false).then(
         () => {
           setBusy(false);
-          app.showToast('备份已导入');
-          app.reloadFromStore();
+          showToast('备份已导入');
+          reloadAll();
         },
         () => {
           setBusy(false);
-          app.showToast('导入失败');
+          showToast('导入失败');
         },
       );
     });
   };
 
   return (
-    <Modal open={open} title="设置" onClose={app.closeDialog} className="modal-narrow">
+    <Modal open={open} title="设置" onClose={closeDialog} className="modal-narrow">
       <div className="set-row">
         <label htmlFor="settings-quality">默认音质</label>
         <select
           id="settings-quality"
           name="preferredQuality"
           className="set-select"
-          value={app.settings.preferredQuality}
-          onChange={(e) => app.patchSettings({ preferredQuality: e.target.value as AudioQuality })}
+          value={settings.preferredQuality}
+          onChange={(e) => patchSettings({ preferredQuality: e.target.value as AudioQuality })}
         >
           {QUALITY_ORDER.map((q) => (
             <option key={q} value={q}>
@@ -253,7 +273,7 @@ export function SettingsDialog() {
         <legend className="set-legend">进度条样式</legend>
         <div className="set-seek-grid">
           {SEEKBAR_STYLES.map((id) => {
-            const active = app.seekbarStyle === id;
+            const active = seekbarStyle === id;
             return (
               <label key={id} className={`set-seek-card${active ? ' active' : ''}`}>
                 <input
@@ -261,7 +281,7 @@ export function SettingsDialog() {
                   name="seekbarStyle"
                   value={id}
                   checked={active}
-                  onChange={() => app.setSeekbarStyle(id)}
+                  onChange={() => setSeekbarStyle(id)}
                 />
                 <SeekbarPreview variant={id} />
                 <span className="set-seek-name">{SEEKBAR_STYLE_LABEL[id]}</span>
@@ -274,16 +294,16 @@ export function SettingsDialog() {
       <div className="set-block">
         <div className="set-row">
           <span>缓存上限</span>
-          <span className="tnum">{app.settings.cacheLimitMb} MB</span>
+          <span className="tnum">{settings.cacheLimitMb} MB</span>
         </div>
         <input
           type="range"
           min={64}
           max={4096}
           step={64}
-          value={app.settings.cacheLimitMb}
+          value={settings.cacheLimitMb}
           aria-label="缓存上限"
-          onChange={(e) => app.patchSettings({ cacheLimitMb: Number(e.target.value) })}
+          onChange={(e) => patchSettingsDebounced({ cacheLimitMb: Number(e.target.value) })}
         />
       </div>
 
@@ -291,8 +311,8 @@ export function SettingsDialog() {
         <span>减弱动效</span>
         <input
           type="checkbox"
-          checked={app.settings.reducedMotion}
-          onChange={(e) => app.patchSettings({ reducedMotion: e.target.checked })}
+          checked={settings.reducedMotion}
+          onChange={(e) => patchSettings({ reducedMotion: e.target.checked })}
         />
       </label>
 
@@ -300,8 +320,8 @@ export function SettingsDialog() {
         <span>关闭时最小化到托盘</span>
         <input
           type="checkbox"
-          checked={app.settings.minimizeToTray}
-          onChange={(e) => app.patchSettings({ minimizeToTray: e.target.checked })}
+          checked={settings.minimizeToTray}
+          onChange={(e) => patchSettings({ minimizeToTray: e.target.checked })}
         />
       </label>
 
@@ -352,7 +372,7 @@ export function SettingsDialog() {
                     checked={source.enabled}
                     onChange={(e) =>
                       void setLxSourceEnabled(source.id, e.target.checked).catch(() =>
-                        app.showToast('操作失败'),
+                        showToast('操作失败'),
                       )
                     }
                   />
@@ -361,7 +381,7 @@ export function SettingsDialog() {
                     className="lx-remove"
                     aria-label={`删除 ${source.name}`}
                     onClick={() =>
-                      void removeLxSource(source.id).catch(() => app.showToast('删除失败'))
+                      void removeLxSource(source.id).catch(() => showToast('删除失败'))
                     }
                   >
                     <Trash2 size={14} />
@@ -408,26 +428,26 @@ export function SettingsDialog() {
 
       <div className="set-version">
         <span className="set-ver-label">
-          Opal · 琉音 <span className="tnum">v{app.appVersion}</span>
-          {app.updateInfo?.hasUpdate && <span className="set-ver-dot" aria-label="有新版本" />}
+          Opal · 琉音 <span className="tnum">v{appVersion}</span>
+          {updateInfo?.hasUpdate && <span className="set-ver-dot" aria-label="有新版本" />}
         </span>
         <button
           type="button"
           className="pill-btn ghost set-ver-btn"
-          disabled={app.updateChecking || app.updateInstalling}
-          onClick={() =>
-            app.updateInfo?.hasUpdate ? app.openDialog('update') : app.checkForUpdates(true)
-          }
+          disabled={updateChecking || updateInstalling}
+          onClick={() => (updateInfo?.hasUpdate ? openDialog('update') : checkForUpdates(true))}
         >
-          {app.updateChecking
+          {updateChecking
             ? '检查中...'
-            : app.updateReady && app.updateInfo
-              ? `重启更新 v${app.updateInfo.latestVersion}`
-              : app.updateInfo?.hasUpdate
-                ? `更新至 v${app.updateInfo.latestVersion}`
+            : updateReady && updateInfo
+              ? `重启更新 v${updateInfo.latestVersion}`
+              : updateInfo?.hasUpdate
+                ? `更新至 v${updateInfo.latestVersion}`
                 : '检查更新'}
         </button>
       </div>
     </Modal>
   );
 }
+
+export default SettingsDialog;

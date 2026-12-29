@@ -1,91 +1,108 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Headphones, Heart, Play, RefreshCw } from 'lucide-react';
-import { useApp } from '../state/store';
-import { useIsMobile } from '../hooks/useMediaQuery';
-import { usePalette } from '../hooks/usePalette';
-import { WARM_PALETTE } from '../utils/color';
+import {
+  useLibrary,
+  usePlaybackActions,
+  usePlaybackState,
+  useSettings,
+  useUIActions,
+} from '../state/store';
 import { artistNames, formatDateLabel, greetingFor, heroArtists } from '../utils/format';
 import type { Track } from '../types/music';
 import { Cover, EmptyState, PlatformDot } from '../components/Cover';
 import { HorizontalShelf } from '../components/HorizontalShelf';
 import { PlaylistCard } from '../components/PlaylistCard';
 import { HomeSkeleton } from '../components/Skeletons';
-import { MobileHome } from './MobileHome';
+import { useHeroTracks, useOpenPlaylistCard } from './useHeroTracks';
 
-export function HomePage() {
-  const isMobile = useIsMobile();
-  return isMobile ? <MobileHome /> : <DesktopHome />;
+function ListenLikeButton({ track }: { track: Track }) {
+  const { liked } = usePlaybackState();
+  const { toggleLike } = usePlaybackActions();
+  const isLiked = liked.has(track.id);
+
+  return (
+    <button
+      type="button"
+      className={`icon-btn sm listen-like${isLiked ? ' is-liked' : ''}`}
+      aria-label={isLiked ? '取消喜欢' : '喜欢'}
+      onClick={() => toggleLike(track)}
+    >
+      <Heart size={14} className={isLiked ? 'liked' : ''} />
+    </button>
+  );
 }
 
-function DesktopHome() {
-  const app = useApp();
+export function HomePage() {
+  const { feed, feedLoading, feedRefreshing, filter, nickname, reloadFeed } = useLibrary();
+  const { reducedMotion } = useSettings();
+  const { playTrack } = usePlaybackActions();
+  const { navigate, openDialog, openTrackMenu } = useUIActions();
+  const handleOpenPlaylist = useOpenPlaylistCard();
   const [page, setPage] = useState(0);
 
   useEffect(() => {
     setPage(0);
-  }, [app.filter]);
+  }, [filter]);
 
-  const daily = app.feed?.dailyTracks ?? [];
-  const listeners = app.feed?.everyoneListening ?? [];
-  const heroTracks = daily.length > 0 ? daily : listeners;
-  const heroTitle = daily.length > 0 ? '每日推荐' : '今日精选';
-  const palette = usePalette(heroTracks[0]?.coverUrl ?? null, WARM_PALETTE);
-  const playlists = app.feed?.recommendedPlaylists ?? [];
+  const { listeners, heroTracks, heroTitle, heroStyle, showSkeleton } = useHeroTracks(
+    feed,
+    feedLoading,
+    feedRefreshing,
+  );
+  const playlists = feed?.recommendedPlaylists ?? [];
   const pageCount = Math.max(1, Math.ceil(listeners.length / 6));
   const pageIndex = Math.min(page, pageCount - 1);
   const visible = listeners.slice(pageIndex * 6, pageIndex * 6 + 6);
 
-  const greet = `${greetingFor()}${app.nickname ? `，${app.nickname}` : ''}`;
-
-  const heroStyle = {
-    '--ha': palette[0],
-    '--hb': palette[1],
-    '--hc': palette[2],
-  } as CSSProperties;
+  const greet = `${greetingFor()}${nickname ? `，${nickname}` : ''}`;
 
   const playDaily = () => {
-    if (heroTracks.length) app.playTrack(heroTracks[0], heroTracks);
+    if (heroTracks.length) playTrack(heroTracks[0], heroTracks);
   };
-
-  const showSkeleton = app.feedRefreshing || (!app.feed && app.feedLoading);
 
   return (
     <div className="page home">
       <div className="home-head">
         <h1 className="greeting">{greet}</h1>
-        <button type="button" className="icon-btn" aria-label="换一批" title="换一批" onClick={app.reloadFeed}>
-          <RefreshCw size={17} className={app.feedLoading ? 'spin' : ''} />
+        <button type="button" className="icon-btn" aria-label="换一批" title="换一批" onClick={reloadFeed}>
+          <RefreshCw size={17} className={feedLoading ? 'spin' : ''} />
         </button>
       </div>
 
       {showSkeleton ? (
         <HomeSkeleton />
-      ) : !app.feed ? (
+      ) : !feed ? (
         <EmptyState
           text="登录后查看每日推荐"
           actionLabel="登录账号"
-          onAction={() => app.openDialog('account')}
+          onAction={() => openDialog('account')}
           icon={<Headphones size={22} />}
         />
       ) : (
-        <div key={app.filter} className="stage-enter">
+        <div key={filter} className="stage-enter">
           {heroTracks.length > 0 && (
             <section
               className="hero is-clickable"
               style={heroStyle}
               role="button"
               tabIndex={0}
-              onClick={() => app.navigate({ kind: 'daily' })}
+              onClick={() => navigate({ kind: 'daily' })}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  app.navigate({ kind: 'daily' });
+                  navigate({ kind: 'daily' });
                 }
               }}
             >
               {heroTracks[0]?.coverUrl && (
                 <div className="hero-bg" aria-hidden="true">
-                  <img src={heroTracks[0].coverUrl} alt="" className="hero-bg-img" draggable={false} />
+                  <img
+                    src={heroTracks[0].coverUrl}
+                    alt=""
+                    className="hero-bg-img"
+                    draggable={false}
+                    decoding="async"
+                  />
                 </div>
               )}
               <div className="hero-left min0">
@@ -110,8 +127,12 @@ function DesktopHome() {
               <div className="hero-art" aria-hidden="true">
                 <div className="hero-vinyl" />
                 <div className="hero-covers">
-                  {heroTracks[1] && <Cover url={heroTracks[1].coverUrl} className="hero-cover c2" iconSize={20} />}
-                  {heroTracks[0] && <Cover url={heroTracks[0].coverUrl} className="hero-cover c1" iconSize={20} />}
+                  {heroTracks[1] && (
+                    <Cover url={heroTracks[1].coverUrl} className="hero-cover c2" iconSize={20} loading="eager" />
+                  )}
+                  {heroTracks[0] && (
+                    <Cover url={heroTracks[0].coverUrl} className="hero-cover c1" iconSize={20} loading="eager" />
+                  )}
                 </div>
               </div>
             </section>
@@ -121,15 +142,11 @@ function DesktopHome() {
             <HorizontalShelf
               title="今日为你推荐"
               itemCount={playlists.length}
-              resetKey={app.filter}
-              reducedMotion={app.reducedMotion}
+              resetKey={filter}
+              reducedMotion={reducedMotion}
             >
               {playlists.map((pl) => (
-                <PlaylistCard
-                  key={pl.id}
-                  playlist={pl}
-                  onOpen={(p) => app.navigate({ kind: 'playlist', platform: p.platform, rawId: p.rawId })}
-                />
+                <PlaylistCard key={pl.id} playlist={pl} onOpen={handleOpenPlaylist} />
               ))}
             </HorizontalShelf>
           )}
@@ -166,14 +183,14 @@ function DesktopHome() {
                     className="listen-item"
                     onContextMenu={(e) => {
                       e.preventDefault();
-                      app.openTrackMenu(track, e.clientX, e.clientY, () => app.playTrack(track, listeners));
+                      openTrackMenu(track, e.clientX, e.clientY, () => playTrack(track, listeners));
                     }}
                   >
                     <button
                       type="button"
                       className="listen-press"
                       aria-label={`播放 ${track.title}`}
-                      onClick={() => app.playTrack(track, listeners)}
+                      onClick={() => playTrack(track, listeners)}
                     >
                       <Cover url={track.coverUrl} className="listen-cover" iconSize={18} />
                       <span className="listen-play">
@@ -187,14 +204,7 @@ function DesktopHome() {
                         <span className="ellipsis">{artistNames(track)}</span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className={`icon-btn sm listen-like${app.liked.has(track.id) ? ' is-liked' : ''}`}
-                      aria-label={app.liked.has(track.id) ? '取消喜欢' : '喜欢'}
-                      onClick={() => app.toggleLike(track)}
-                    >
-                      <Heart size={14} className={app.liked.has(track.id) ? 'liked' : ''} />
-                    </button>
+                    <ListenLikeButton track={track} />
                   </div>
                 ))}
               </div>
@@ -205,3 +215,5 @@ function DesktopHome() {
     </div>
   );
 }
+
+export default HomePage;

@@ -1,30 +1,27 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LogOut, RefreshCw } from 'lucide-react';
 import * as api from '../services/tauri';
-import { useApp } from '../state/store';
+import { useLibrary, useOverlay, useUIActions } from '../state/store';
 import type { AuthAccount, Platform, QrLoginSession } from '../types/music';
 import { Modal } from '../components/Modal';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { Cover, PlatformDot } from '../components/Cover';
-import { platformName } from '../utils/format';
-
-const PLATFORMS: { key: Platform; label: string }[] = [
-  { key: 'netease', label: '网易云' },
-  { key: 'qqmusic', label: 'QQ音乐' },
-];
+import { formatError, PLATFORM_OPTIONS, platformName } from '../utils/format';
 
 const FATAL_ERROR_HINTS = ['无效', '频繁', '读取', '暂未开放'];
 
 export function AccountDialog() {
-  const app = useApp();
+  const { dialog } = useOverlay();
+  const { accounts } = useLibrary();
+  const { closeDialog } = useUIActions();
   const [platform, setPlatform] = useState<Platform>('netease');
-  const open = app.dialog === 'account';
-  const account = app.accounts.find((a) => a.platform === platform && a.isLoggedIn);
+  const open = dialog === 'account';
+  const account = accounts.find((a) => a.platform === platform && a.isLoggedIn);
 
   return (
-    <Modal open={open} title="账号" onClose={app.closeDialog} className="modal-narrow">
+    <Modal open={open} title="账号" onClose={closeDialog} className="modal-narrow">
       <SegmentedControl
-        options={PLATFORMS}
+        options={PLATFORM_OPTIONS}
         value={platform}
         onChange={setPlatform}
         ariaLabel="平台"
@@ -45,7 +42,8 @@ export function AccountDialog() {
 }
 
 function AccountPanel({ account }: { account: AuthAccount }) {
-  const app = useApp();
+  const { refreshAccounts } = useLibrary();
+  const { showToast } = useUIActions();
   const [busy, setBusy] = useState(false);
 
   const logout = () => {
@@ -53,12 +51,12 @@ function AccountPanel({ account }: { account: AuthAccount }) {
     api.logoutAccount(account.platform).then(
       () => {
         setBusy(false);
-        app.refreshAccounts();
-        app.showToast('已退出登录');
+        refreshAccounts();
+        showToast('已退出登录');
       },
       () => {
         setBusy(false);
-        app.showToast('退出失败');
+        showToast('退出失败');
       },
     );
   };
@@ -84,7 +82,8 @@ function AccountPanel({ account }: { account: AuthAccount }) {
 }
 
 function QrLogin({ platform }: { platform: Platform }) {
-  const { refreshAccounts, showToast } = useApp();
+  const { refreshAccounts } = useLibrary();
+  const { showToast } = useUIActions();
   const [session, setSession] = useState<QrLoginSession | null>(null);
   const [state, setState] = useState<'waiting' | 'scanned' | 'expired' | 'error'>('waiting');
   const [scannedName, setScannedName] = useState<string | null>(null);
@@ -107,7 +106,7 @@ function QrLogin({ platform }: { platform: Platform }) {
       },
       (err) => {
         if (!alive) return;
-        const msg = typeof err === 'string' ? err.trim() : '';
+        const msg = formatError(err);
         setState('error');
         setErrorMsg(msg || null);
       },
@@ -150,7 +149,7 @@ function QrLogin({ platform }: { platform: Platform }) {
         (err) => {
           if (!alive) return;
           failCount += 1;
-          const msg = typeof err === 'string' ? err.trim() : '';
+          const msg = formatError(err);
           if (failCount >= 3 || FATAL_ERROR_HINTS.some((k) => msg.includes(k))) {
             setState('error');
             setErrorMsg(msg || '扫码确认失败，请重试');
@@ -197,7 +196,8 @@ function QrLogin({ platform }: { platform: Platform }) {
 }
 
 function CookieForm({ platform }: { platform: Platform }) {
-  const app = useApp();
+  const { refreshAccounts } = useLibrary();
+  const { showToast } = useUIActions();
   const [cookie, setCookie] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -209,12 +209,12 @@ function CookieForm({ platform }: { platform: Platform }) {
       () => {
         setBusy(false);
         setCookie('');
-        app.refreshAccounts();
-        app.showToast('登录成功');
+        refreshAccounts();
+        showToast('登录成功');
       },
       () => {
         setBusy(false);
-        app.showToast('登录信息无效');
+        showToast('登录信息无效');
       },
     );
   };
@@ -238,3 +238,5 @@ function CookieForm({ platform }: { platform: Platform }) {
     </div>
   );
 }
+
+export default AccountDialog;

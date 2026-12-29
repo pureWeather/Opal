@@ -1,30 +1,27 @@
-import type { CSSProperties } from 'react';
 import { Play, RefreshCw, Shuffle } from 'lucide-react';
-import { useApp } from '../state/store';
-import { usePalette } from '../hooks/usePalette';
-import { WARM_PALETTE } from '../utils/color';
+import { useLibrary, usePlaybackActions, usePlaybackState } from '../state/store';
 import { formatDateLabel } from '../utils/format';
 import { Cover, EmptyState } from '../components/Cover';
 import { TrackListSkeleton } from '../components/Skeletons';
 import { TrackRow } from '../components/TrackRow';
 import { BackButton } from './BackButton';
+import { useHeroTracks, usePlayFromList } from './useHeroTracks';
 
 export function DailyPage() {
-  const app = useApp();
-  const daily = app.feed?.dailyTracks ?? [];
-  const tracks = daily.length > 0 ? daily : (app.feed?.everyoneListening ?? []);
-  const title = daily.length > 0 ? '每日推荐' : '今日精选';
-  const palette = usePalette(tracks[0]?.coverUrl ?? null, WARM_PALETTE);
-  const loading = app.feedRefreshing || (!app.feed && app.feedLoading);
+  const { feed, feedLoading, feedRefreshing, filter, reloadFeed } = useLibrary();
+  const { currentTrack, liked } = usePlaybackState();
+  const { playTrack, enqueueNextTrack, toggleLike } = usePlaybackActions();
 
-  const heroStyle = {
-    '--ha': palette[0],
-    '--hb': palette[1],
-    '--hc': palette[2],
-  } as CSSProperties;
+  const {
+    heroTracks: tracks,
+    heroTitle: title,
+    heroStyle,
+    showSkeleton: loading,
+  } = useHeroTracks(feed, feedLoading, feedRefreshing);
+  const handlePlay = usePlayFromList(tracks);
 
   const playAll = () => {
-    if (tracks.length) app.playTrack(tracks[0], tracks);
+    if (tracks.length) playTrack(tracks[0], tracks);
   };
 
   const playShuffle = () => {
@@ -34,7 +31,7 @@ export function DailyPage() {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
-    app.playTrack(shuffled[0], shuffled);
+    playTrack(shuffled[0], shuffled);
   };
 
   return (
@@ -46,26 +43,36 @@ export function DailyPage() {
           className="icon-btn daily-refresh"
           aria-label="刷新"
           title="刷新"
-          onClick={app.reloadFeed}
+          onClick={reloadFeed}
         >
-          <RefreshCw size={17} className={app.feedLoading ? 'spin' : ''} />
+          <RefreshCw size={17} className={feedLoading ? 'spin' : ''} />
         </button>
       </div>
 
       {loading ? (
         <TrackListSkeleton count={8} />
       ) : tracks.length ? (
-        <div key={app.filter} className="stage-enter">
+        <div key={filter} className="stage-enter">
           <header className="daily-hero" style={heroStyle}>
             {tracks[0]?.coverUrl && (
               <div className="daily-hero-bg" aria-hidden="true">
-                <img src={tracks[0].coverUrl} alt="" className="daily-hero-bg-img" draggable={false} />
+                <img
+                  src={tracks[0].coverUrl}
+                  alt=""
+                  className="daily-hero-bg-img"
+                  draggable={false}
+                  decoding="async"
+                />
               </div>
             )}
             <div className="daily-hero-art" aria-hidden="true">
               <div className="daily-covers">
-                {tracks[1] && <Cover url={tracks[1].coverUrl} className="daily-cover c2" iconSize={20} />}
-                {tracks[0] && <Cover url={tracks[0].coverUrl} className="daily-cover c1" iconSize={20} />}
+                {tracks[1] && (
+                  <Cover url={tracks[1].coverUrl} className="daily-cover c2" iconSize={20} loading="eager" />
+                )}
+                {tracks[0] && (
+                  <Cover url={tracks[0].coverUrl} className="daily-cover c1" iconSize={20} loading="eager" />
+                )}
               </div>
             </div>
             <div className="daily-hero-text min0">
@@ -93,11 +100,11 @@ export function DailyPage() {
                 key={`${track.id}-${i}`}
                 track={track}
                 index={i + 1}
-                active={app.currentTrack?.id === track.id}
-                liked={app.liked.has(track.id)}
-                onPlay={(t) => app.playTrack(t, tracks)}
-                onNext={app.enqueueNextTrack}
-                onLike={app.toggleLike}
+                active={currentTrack?.id === track.id}
+                liked={liked.has(track.id)}
+                onPlay={handlePlay}
+                onNext={enqueueNextTrack}
+                onLike={toggleLike}
               />
             ))}
           </ul>
@@ -108,3 +115,5 @@ export function DailyPage() {
     </div>
   );
 }
+
+export default DailyPage;

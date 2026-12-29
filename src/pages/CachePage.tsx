@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import * as api from '../services/tauri';
-import { useApp } from '../state/store';
+import { useReloadAll, useSettings, useUIActions } from '../state/store';
 import type { CacheStats } from '../types/music';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { BackButton } from './BackButton';
-import { formatBytes } from '../utils/format';
+import { formatBytes, formatError } from '../utils/format';
 
 export function CachePage() {
-  const app = useApp();
+  const { settings, patchSettingsDebounced } = useSettings();
+  const { showToast } = useUIActions();
+  const reloadAll = useReloadAll();
   const isMobile = useIsMobile();
   const [stats, setStats] = useState<CacheStats | null>(null);
   const [busy, setBusy] = useState(false);
@@ -27,17 +29,15 @@ export function CachePage() {
     api.clearCache().then(
       () => {
         setBusy(false);
-        app.showToast('缓存已清空');
+        showToast('缓存已清空');
         load();
       },
       () => {
         setBusy(false);
-        app.showToast('清空失败');
+        showToast('清空失败');
       },
     );
   };
-
-  const formatErr = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
   const changeDir = () => {
     api.pickCacheDir().then(
@@ -48,16 +48,16 @@ export function CachePage() {
           (next) => {
             setMigrating(false);
             setStats(next);
-            app.reloadFromStore();
-            app.showToast('缓存目录已更新');
+            reloadAll();
+            showToast('缓存目录已更新');
           },
           (err) => {
             setMigrating(false);
-            app.showToast(`迁移失败：${formatErr(err)}`);
+            showToast(`迁移失败：${formatError(err)}`);
           },
         );
       },
-      () => app.showToast('选择目录失败'),
+      () => showToast('选择目录失败'),
     );
   };
 
@@ -67,22 +67,22 @@ export function CachePage() {
       (next) => {
         setMigrating(false);
         setStats(next);
-        app.reloadFromStore();
-        app.showToast('已恢复默认目录');
+        reloadAll();
+        showToast('已恢复默认目录');
       },
       (err) => {
         setMigrating(false);
-        app.showToast(`恢复失败：${formatErr(err)}`);
+        showToast(`恢复失败：${formatError(err)}`);
       },
     );
   };
 
   const openDir = () => {
-    api.openCacheDir().catch((err) => app.showToast(`打开目录失败：${formatErr(err)}`));
+    api.openCacheDir().catch((err) => showToast(`打开目录失败：${formatError(err)}`));
   };
 
   const locked = busy || migrating;
-  const limit = app.settings.cacheLimitMb;
+  const limit = settings.cacheLimitMb;
 
   return (
     <div className="page cache-page">
@@ -114,7 +114,7 @@ export function CachePage() {
           step={64}
           value={limit}
           aria-label="缓存上限"
-          onChange={(e) => app.patchSettings({ cacheLimitMb: Number(e.target.value) })}
+          onChange={(e) => patchSettingsDebounced({ cacheLimitMb: Number(e.target.value) })}
         />
       </div>
 
@@ -154,3 +154,5 @@ export function CachePage() {
     </div>
   );
 }
+
+export default CachePage;

@@ -1,38 +1,104 @@
-import { useApp } from '../state/store';
-import { HomePage } from './HomePage';
-import { SearchPage } from './SearchPage';
-import { ChartsPage } from './ChartsPage';
-import { RecentPage } from './RecentPage';
-import { CachePage } from './CachePage';
-import { PlaylistPage } from './PlaylistPage';
-import { MyPage } from './MyPage';
-import { DailyPage } from './DailyPage';
-import { MyPlaylistsPage } from './MyPlaylistsPage';
+import { Suspense, lazy } from 'react';
+import { useNav, type PageKind } from '../state/store';
+import { useIsMobile } from '../hooks/useMediaQuery';
+import {
+  HomeSkeleton,
+  MobileHomeSkeleton,
+  PlaylistGridSkeleton,
+  PlaylistSkeleton,
+  TrackListSkeleton,
+} from '../components/Skeletons';
+
+const HomePage = lazy(() => import('./HomePage'));
+const MobileHome = lazy(() => import('./MobileHome'));
+const MyPage = lazy(() => import('./MyPage'));
+const SearchPage = lazy(() => import('./SearchPage'));
+const ChartsPage = lazy(() => import('./ChartsPage'));
+const MyPlaylistsPage = lazy(() => import('./MyPlaylistsPage'));
+const RecentPage = lazy(() => import('./RecentPage'));
+const CachePage = lazy(() => import('./CachePage'));
+const DailyPage = lazy(() => import('./DailyPage'));
+const PlaylistPage = lazy(() => import('./PlaylistPage'));
+
+function PageFallback({ kind, isMobile }: { kind: PageKind; isMobile: boolean }) {
+  switch (kind) {
+    case 'home':
+      return isMobile ? (
+        <div className="m-page">
+          <MobileHomeSkeleton />
+        </div>
+      ) : (
+        <div className="page home">
+          <HomeSkeleton />
+        </div>
+      );
+    case 'charts':
+    case 'playlists':
+      return (
+        <div className="page">
+          <PlaylistGridSkeleton count={8} />
+        </div>
+      );
+    case 'playlist':
+      return (
+        <div className="page">
+          <PlaylistSkeleton />
+        </div>
+      );
+    case 'daily':
+    case 'recent':
+    case 'search':
+      return (
+        <div className="page">
+          <TrackListSkeleton count={6} />
+        </div>
+      );
+    default:
+      return <div className={isMobile ? 'm-page' : 'page'} />;
+  }
+}
 
 export function PageView() {
-  const { page } = useApp();
+  const { page } = useNav();
+  const isMobile = useIsMobile();
+
+  let content;
   switch (page.kind) {
     case 'home':
-      return <HomePage />;
+      content = isMobile ? <MobileHome /> : <HomePage />;
+      break;
     case 'my':
-      return <MyPage />;
+      content = <MyPage />;
+      break;
     case 'search':
-      return <SearchPage />;
+      content = <SearchPage />;
+      break;
     case 'charts':
-      return <ChartsPage />;
+      content = <ChartsPage />;
+      break;
     case 'playlists':
-      return <MyPlaylistsPage />;
+      content = <MyPlaylistsPage />;
+      break;
     case 'recent':
-      return <RecentPage />;
+      content = <RecentPage />;
+      break;
     case 'cache':
-      return <CachePage />;
+      content = <CachePage />;
+      break;
     case 'daily':
-      return <DailyPage />;
+      content = <DailyPage />;
+      break;
     case 'playlist':
-      return page.platform && page.rawId ? (
-        <PlaylistPage platform={page.platform} rawId={page.rawId} />
-      ) : (
-        <HomePage />
-      );
+      content =
+        page.platform && page.rawId ? (
+          <PlaylistPage platform={page.platform} rawId={page.rawId} />
+        ) : isMobile ? (
+          <MobileHome />
+        ) : (
+          <HomePage />
+        );
+      break;
   }
+
+  return <Suspense fallback={<PageFallback kind={page.kind} isMobile={isMobile} />}>{content}</Suspense>;
 }

@@ -1,31 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import * as api from '../services/tauri';
-import { useApp, type Filter } from '../state/store';
+import { useLibrary, usePlaybackActions, usePlaybackState } from '../state/store';
 import type { Platform, Playlist, SearchResult, Track } from '../types/music';
 import { EmptyState } from '../components/Cover';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { PlaylistGridSkeleton, TrackListSkeleton } from '../components/Skeletons';
 import { TrackRow } from '../components/TrackRow';
 import { PlaylistCard } from '../components/PlaylistCard';
-import { mixLists } from '../utils/format';
+import { AsyncDedupeCache } from '../utils/cache';
+import { FILTERS, mixLists } from '../utils/format';
+import { useOpenPlaylistCard, usePlayFromList } from './useHeroTracks';
 
-const FILTERS: { key: Filter; label: string }[] = [
-  { key: 'all', label: '全部' },
-  { key: 'netease', label: '网易云' },
-  { key: 'qqmusic', label: 'QQ音乐' },
-];
-
-const searchCache = new Map<string, SearchResult>();
-
-function rememberSearch(key: string, value: SearchResult) {
-  if (searchCache.has(key)) searchCache.delete(key);
-  searchCache.set(key, value);
-  if (searchCache.size > 32) {
-    const oldest = searchCache.keys().next().value;
-    if (oldest) searchCache.delete(oldest);
-  }
-}
+const EMPTY_TRACKS: Track[] = [];
+const searchCache = new AsyncDedupeCache<string, SearchResult>(32);
 
 function mergeSearch(targets: Platform[], kw: string): { tracks: Track[]; playlists: Playlist[] } | null {
   const hits: SearchResult[] = [];
@@ -41,7 +29,11 @@ function mergeSearch(targets: Platform[], kw: string): { tracks: Track[]; playli
 }
 
 export function SearchPage() {
-  const app = useApp();
+  const { filter, setFilter } = useLibrary();
+  const { currentTrack, liked } = usePlaybackState();
+  const { enqueueNextTrack, toggleLike } = usePlaybackActions();
+  const handleOpenPlaylist = useOpenPlaylistCard();
+
   const [keyword, setKeyword] = useState('');
   const [tab, setTab] = useState<'tracks' | 'playlists'>('tracks');
   const [result, setResult] = useState<{ tracks: Track[]; playlists: Playlist[] } | null>(null);
@@ -61,7 +53,7 @@ export function SearchPage() {
       return;
     }
 
-    const targets: Platform[] = app.filter === 'all' ? ['netease', 'qqmusic'] : [app.filter];
+    const targets: Platform[] = filter === 'all' ? ['netease', 'qqmusic'] : [filter];
     const cached = mergeSearch(targets, kw);
     if (cached) {
       seqRef.current += 1;
@@ -73,19 +65,15 @@ export function SearchPage() {
     setResult(null);
     setLoading(true);
     const seq = ++seqRef.current;
-    const missing = targets.filter((p) => !searchCache.has(`${p}:${kw}`));
 
     const run = () => {
       void Promise.allSettled(
-        missing.map((p) =>
-          api.searchMusic(p, kw, 24).then((res) => {
-            rememberSearch(`${p}:${kw}`, res);
-            return res;
-          }),
-        ),
+        targets.map((p) => searchCache.getOrLoad(`${p}:${kw}`, () => api.searchMusic(p, kw, 24))),
       ).then(() => {
         if (seq !== seqRef.current) return;
-        const ok = targets.map((p) => searchCache.get(`${p}:${kw}`)).filter((x): x is SearchResult => Boolean(x));
+        const ok = targets
+          .map((p) => searchCache.get(`${p}:${kw}`))
+          .filter((x): x is SearchResult => Boolean(x));
         setResult({
           tracks: mixLists(ok.map((x) => x.tracks)),
           playlists: mixLists(ok.map((x) => x.playlists)),
@@ -100,10 +88,11 @@ export function SearchPage() {
     }
     const timer = window.setTimeout(run, 280);
     return () => window.clearTimeout(timer);
-  }, [keyword, app.filter]);
+  }, [keyword, filter]);
 
-  const tracks = result?.tracks ?? [];
+  const tracks = result?.tracks ?? EMPTY_TRACKS;
   const playlists = result?.playlists ?? [];
+  const handlePlay = usePlayFromList(tracks);
 
   return (
     <div className="page search-page">
@@ -125,8 +114,8 @@ export function SearchPage() {
       <div className="search-tools">
         <SegmentedControl
           options={FILTERS}
-          value={app.filter}
-          onChange={app.setFilter}
+          value={filter}
+          onChange={setFilter}
           ariaLabel="平台筛选"
         />
         <div className="search-tabs">
@@ -145,17 +134,17 @@ export function SearchPage() {
         <EmptyState text="搜索歌曲、歌手、歌单" icon={<Search size={20} />} />
       ) : tab === 'tracks' ? (
         tracks.length ? (
-          <ul key={`${app.filter}:tracks`} className="track-list stage-enter">
+          <ul key={`${filter}:tracks`} className="track-list stage-enter">
             {tracks.map((track, i) => (
               <TrackRow
                 key={`${track.id}-${i}`}
                 track={track}
                 index={i + 1}
-                active={app.currentTrack?.id === track.id}
-                liked={app.liked.has(track.id)}
-                onPlay={(t) => app.playTrack(t, tracks)}
-                onNext={app.enqueueNextTrack}
-                onLike={app.toggleLike}
+                active={currentTrack?.id === track.id}
+                liked={liked.has(track.id)}
+                onPlay={handlePlay}
+                onNext={enqueueNextTrack}
+                onLike={toggleLike}
               />
             ))}
           </ul>
@@ -163,13 +152,9 @@ export function SearchPage() {
           <EmptyState text="没有找到相关歌曲" icon={<Search size={20} />} />
         )
       ) : playlists.length ? (
-        <div key={`${app.filter}:playlists`} className="pl-grid stage-enter">
+        <div key={`${filter}:playlists`} className="pl-grid stage-enter">
           {playlists.map((pl) => (
-            <PlaylistCard
-              key={pl.id}
-              playlist={pl}
-              onOpen={(p) => app.navigate({ kind: 'playlist', platform: p.platform, rawId: p.rawId })}
-            />
+            <PlaylistCard key={pl.id} playlist={pl} onOpen={handleOpenPlaylist} />
           ))}
         </div>
       ) : (
@@ -178,3 +163,5 @@ export function SearchPage() {
     </div>
   );
 }
+
+export default SearchPage;

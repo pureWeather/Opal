@@ -1,50 +1,38 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { AppProvider, useApp } from './state/store';
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  AppProvider,
+  useOverlay,
+  usePlaybackState,
+  useSettings,
+  useToast,
+} from './state/store';
 import { useIsMobile } from './hooks/useMediaQuery';
-import { usePalette } from './hooks/usePalette';
-import { Sidebar } from './components/Sidebar';
-import { PlayerCapsule } from './components/PlayerCapsule';
-import { QueueDrawer } from './components/QueueDrawer';
-import { ImmersivePlayer } from './components/ImmersivePlayer';
-import { MobileShell } from './components/MobileShell';
-import { MobileImmersive } from './components/MobileImmersive';
-import { PageView } from './pages/PageView';
-import { AccountDialog } from './dialogs/AccountDialog';
-import { FallbackDialog } from './dialogs/FallbackDialog';
-import { SettingsDialog } from './dialogs/SettingsDialog';
-import { UpdateDialog } from './dialogs/UpdateDialog';
-import { CommentsDrawer } from './components/CommentsDrawer';
 import { TrackContextMenu } from './components/TrackContextMenu';
 
-const SHELL_FALLBACK = ['#8aa6b8', '#b8c4d0', '#d8dee6', '#eef1f5'];
-
-function DesktopShell() {
-  const app = useApp();
-  const pageKey = `${app.page.kind}:${app.page.platform ?? ''}:${app.page.rawId ?? ''}`;
-  const activeCover = app.payload?.resolvedTrack?.coverUrl ?? app.currentTrack?.coverUrl ?? null;
-  const ambient = usePalette(activeCover, SHELL_FALLBACK);
-  const shellStyle = {
-    '--ambient-a': ambient[0],
-    '--ambient-b': ambient[1],
-  } as CSSProperties;
-
-  return (
-    <div className="app" style={shellStyle}>
-      <Sidebar />
-      <div className="main-col">
-        <div className="drag-strip" data-tauri-drag-region />
-        <main className="main-scroll scroll" key={pageKey}>
-          <PageView />
-        </main>
-      </div>
-      <PlayerCapsule />
-      <QueueDrawer open={app.queueOpen} />
-    </div>
-  );
-}
+const DesktopShell = lazy(() => {
+  void import('./pages/HomePage');
+  return import('./pages/DesktopShell');
+});
+const MobileShell = lazy(() => {
+  void import('./pages/MobileHome');
+  return import('./components/MobileShell').then((m) => ({ default: m.MobileShell }));
+});
+const ImmersivePlayer = lazy(() =>
+  import('./components/ImmersivePlayer').then((m) => ({ default: m.ImmersivePlayer })),
+);
+const MobileImmersive = lazy(() =>
+  import('./components/MobileImmersive').then((m) => ({ default: m.MobileImmersive })),
+);
+const CommentsDrawer = lazy(() =>
+  import('./components/CommentsDrawer').then((m) => ({ default: m.CommentsDrawer })),
+);
+const AccountDialog = lazy(() => import('./dialogs/AccountDialog'));
+const FallbackDialog = lazy(() => import('./dialogs/FallbackDialog'));
+const SettingsDialog = lazy(() => import('./dialogs/SettingsDialog'));
+const UpdateDialog = lazy(() => import('./dialogs/UpdateDialog'));
 
 function ToastLayer() {
-  const { toast } = useApp();
+  const toast = useToast();
   const ref = useRef<HTMLDivElement>(null);
   const [label, setLabel] = useState(toast);
 
@@ -83,22 +71,63 @@ function ToastLayer() {
   );
 }
 
-function Root() {
-  const app = useApp();
+function ImmersiveLayer({ isMobile }: { isMobile: boolean }) {
+  const { immersive } = useOverlay();
+  const { currentTrack } = usePlaybackState();
+  const [openedDesktop, setOpenedDesktop] = useState(false);
+  const [openedMobile, setOpenedMobile] = useState(false);
+
+  useEffect(() => {
+    if (!immersive) return;
+    if (isMobile) setOpenedMobile(true);
+    else setOpenedDesktop(true);
+  }, [immersive, isMobile]);
+
+  if (!currentTrack) return null;
+  const shouldMount = isMobile ? immersive || openedMobile : immersive || openedDesktop;
+  if (!shouldMount) return null;
+
+  return (
+    <Suspense fallback={null}>
+      {isMobile ? <MobileImmersive open={immersive} /> : <ImmersivePlayer open={immersive} />}
+    </Suspense>
+  );
+}
+
+function OverlayLayers() {
+  const { dialog, commentsTrack, trackMenu } = useOverlay();
+
+  return (
+    <>
+      <Suspense fallback={null}>
+        {dialog === 'account' && <AccountDialog />}
+        {dialog === 'fallback' && <FallbackDialog />}
+        {dialog === 'settings' && <SettingsDialog />}
+        {dialog === 'update' && <UpdateDialog />}
+        {commentsTrack && <CommentsDrawer />}
+      </Suspense>
+      {trackMenu && <TrackContextMenu />}
+    </>
+  );
+}
+
+function ShellSwitch() {
   const isMobile = useIsMobile();
 
   return (
-    <div className="app-root" data-reduced-motion={app.reducedMotion}>
-      {isMobile ? <MobileShell /> : <DesktopShell />}
-      {app.currentTrack &&
-        (isMobile ? <MobileImmersive open={app.immersive} /> : <ImmersivePlayer open={app.immersive} />)}
-      <AccountDialog />
-      <FallbackDialog />
-      <SettingsDialog />
-      <UpdateDialog />
-      <CommentsDrawer />
-      <TrackContextMenu />
-      <ToastLayer />
+    <>
+      <Suspense fallback={null}>{isMobile ? <MobileShell /> : <DesktopShell />}</Suspense>
+      <ImmersiveLayer isMobile={isMobile} />
+    </>
+  );
+}
+
+function AppRoot({ children }: { children: ReactNode }) {
+  const { reducedMotion } = useSettings();
+
+  return (
+    <div className="app-root" data-reduced-motion={reducedMotion}>
+      {children}
     </div>
   );
 }
@@ -106,7 +135,11 @@ function Root() {
 export default function App() {
   return (
     <AppProvider>
-      <Root />
+      <AppRoot>
+        <ShellSwitch />
+        <OverlayLayers />
+        <ToastLayer />
+      </AppRoot>
     </AppProvider>
   );
 }

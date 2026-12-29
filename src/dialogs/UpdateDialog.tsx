@@ -1,14 +1,18 @@
-import { useApp } from '../state/store';
+import { useOverlay, useUIActions, useUpdater } from '../state/store';
 import { Modal } from '../components/Modal';
-
-const formatMb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+import { formatBytes } from '../utils/format';
 
 export function UpdateDialog() {
-  const app = useApp();
-  const info = app.updateInfo;
-  const progress = app.updateProgress;
-  const installing = app.updateInstalling;
-  const ready = app.updateReady;
+  const { dialog } = useOverlay();
+  const {
+    updateInfo: info,
+    updateProgress: progress,
+    updateInstalling: installing,
+    updateReady: ready,
+    startUpdate,
+    confirmUpdateRestart,
+  } = useUpdater();
+  const { closeDialog } = useUIActions();
 
   if (!info) return null;
 
@@ -27,8 +31,8 @@ export function UpdateDialog() {
     } else if (progress.stage === 'downloading') {
       stageLabel = progress.total ? `下载中 ${progress.percent}%` : '下载中...';
       detailLabel = progress.total
-        ? `${formatMb(progress.downloaded)} / ${formatMb(progress.total)}`
-        : formatMb(progress.downloaded);
+        ? `${formatBytes(progress.downloaded)} / ${formatBytes(progress.total)}`
+        : formatBytes(progress.downloaded);
     } else if (progress.stage === 'verifying') {
       stageLabel = '校验安装包...';
       detailLabel = '100%';
@@ -40,10 +44,10 @@ export function UpdateDialog() {
 
   return (
     <Modal
-      open={app.dialog === 'update'}
+      open={dialog === 'update'}
       title={ready && !installing ? '更新已就绪' : '发现新版本'}
       onClose={() => {
-        if (!installing) app.closeDialog();
+        if (!installing) closeDialog();
       }}
       className="modal-narrow"
     >
@@ -78,7 +82,7 @@ export function UpdateDialog() {
               type="button"
               className="pill-btn ghost"
               disabled={installing}
-              onClick={app.closeDialog}
+              onClick={closeDialog}
             >
               稍后重启
             </button>
@@ -86,7 +90,7 @@ export function UpdateDialog() {
               type="button"
               className="pill-btn"
               disabled={installing}
-              onClick={app.confirmUpdateRestart}
+              onClick={confirmUpdateRestart}
               autoFocus
             >
               {installing ? '重启中...' : '立即重启'}
@@ -98,11 +102,11 @@ export function UpdateDialog() {
               type="button"
               className="pill-btn ghost"
               disabled={installing}
-              onClick={app.closeDialog}
+              onClick={closeDialog}
             >
               稍后
             </button>
-            <button type="button" className="pill-btn" disabled={installing} onClick={app.startUpdate}>
+            <button type="button" className="pill-btn" disabled={installing} onClick={startUpdate}>
               {installing ? '更新中...' : '立即更新'}
             </button>
           </>
@@ -111,3 +115,5 @@ export function UpdateDialog() {
     </Modal>
   );
 }
+
+export default UpdateDialog;

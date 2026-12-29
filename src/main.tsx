@@ -4,9 +4,7 @@ import App from './App';
 import './styles/tokens.css';
 import './styles/global.css';
 import './styles/desktop.css';
-import './styles/immersive.css';
-import './styles/mobile.css';
-import './styles/dialogs.css';
+import './styles/motion-controls.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('无法打开主窗口');
