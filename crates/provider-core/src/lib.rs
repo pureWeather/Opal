@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub mod lyrics;
+pub mod util;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -296,6 +297,14 @@ pub trait MusicProvider: Send + Sync {
         _offset: usize,
     ) -> Result<SearchResult, ProviderError> {
         Err(ProviderError::NotImplemented)
+    }
+    async fn search_tracks(
+        &self,
+        keyword: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Track>, ProviderError> {
+        Ok(self.search(keyword, limit, offset).await?.tracks)
     }
     async fn lyrics(&self, _raw_id: &str) -> Result<LyricDocument, ProviderError> {
         Err(ProviderError::NotImplemented)

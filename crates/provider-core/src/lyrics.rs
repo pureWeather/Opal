@@ -121,7 +121,7 @@ fn normalize_credit(raw: &str) -> String {
     if left.is_empty() || right.is_empty() {
         return text;
     }
-    if left.chars().any(|ch| !ch.is_ascii()) {
+    if !left.is_ascii() {
         format!("{left}：{right}")
     } else {
         format!("{left}: {right}")
