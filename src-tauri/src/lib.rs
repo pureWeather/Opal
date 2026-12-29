@@ -65,8 +65,7 @@ fn build_api_client() -> AppResult<reqwest::Client> {
         .timeout(Duration::from_secs(20))
         .pool_idle_timeout(Duration::from_secs(60))
         .build()
-        .map_err(|_| AppError::Engine(EngineError::InvalidBackup))
-        .or_else(|_| Ok(reqwest::Client::new()))
+        .map_err(|error| AppError::Engine(EngineError::Network(error)))
 }
 
 fn build_stream_client() -> AppResult<reqwest::Client> {
@@ -111,8 +110,8 @@ impl AppState {
         let state = Self {
             queue: Mutex::new(QueueManager::new(initial_queue)?),
             proxy,
-            netease: NeteaseProvider::new()?,
-            qqmusic: QqMusicProvider::new()?,
+            netease: NeteaseProvider::with_client(api_client.clone()),
+            qqmusic: QqMusicProvider::with_client(api_client.clone()),
             lx_store,
             lx_host,
             api_client,

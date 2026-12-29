@@ -150,20 +150,18 @@ pub async fn check_update(client: &reqwest::Client) -> AppResult<UpdateCheckResu
         .map_err(|_| AppError::Update("检查更新失败，请检查网络连接".into()))?;
 
     // 按编译目标平台选择对应安装包资产
-    let (asset, install_kind) = if cfg!(target_os = "android") {
-        (manifest.android.as_ref(), Some("apk"))
-    } else if cfg!(target_os = "windows") {
-        #[cfg(target_os = "windows")]
-        let installed = windows::is_windows_installed();
-        #[cfg(not(target_os = "windows"))]
-        let installed = false;
-        match windows::select_windows_asset(&manifest, installed) {
-            Some((asset, kind)) => (Some(asset), Some(kind)),
-            None => (None, None),
-        }
-    } else {
-        (None, None)
+    #[cfg(target_os = "android")]
+    let (asset, install_kind) = (manifest.android.as_ref(), Some("apk"));
+    #[cfg(target_os = "windows")]
+    let (asset, install_kind) = match windows::select_windows_asset(
+        &manifest,
+        windows::is_windows_installed(),
+    ) {
+        Some((asset, kind)) => (Some(asset), Some(kind)),
+        None => (None, None),
     };
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    let (asset, install_kind): (Option<&ReleaseAsset>, Option<&str>) = (None, None);
 
     let asset = asset.filter(|a| a.url.starts_with("https://") && validate_sha256(&a.sha256));
     let has_update = is_newer(&manifest.version, &current) && asset.is_some();
