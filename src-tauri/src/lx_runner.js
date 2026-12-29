@@ -352,7 +352,13 @@
       return LxBuffer.from(res.base64, 'base64')
     },
     randomBytes(size) {
-      const res = syncJson({ op: 'randomBytes', size: Number(size) || 0 })
+      const len = Math.max(1, Math.min(4096, Math.floor(Number(size) || 16)))
+      if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+        const out = LxBuffer.alloc(len)
+        globalThis.crypto.getRandomValues(out)
+        return out
+      }
+      const res = syncJson({ op: 'randomBytes', size: len })
       return LxBuffer.from(res.base64, 'base64')
     },
   }
