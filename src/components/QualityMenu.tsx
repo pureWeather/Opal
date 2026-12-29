@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { Check } from 'lucide-react';
+import { useAnimatedPopover } from '../hooks/useAnimatedPopover';
 import type { AudioQuality } from '../types/music';
 import { QUALITY_LABEL } from '../utils/format';
 import '../styles/motion-controls.css';
@@ -20,74 +21,23 @@ const ITEMS: { key: AudioQuality; label: string; spec: string }[] = [
   { key: 'standard', label: '标准', spec: '128k' },
 ];
 
-const MENU_OPEN: Keyframe[] = [
-  { opacity: 0, transform: 'translate3d(-50%, 8px, 0) scale(0.92)' },
-  { opacity: 1, transform: 'translate3d(-50%, -2px, 0) scale(1.015)', offset: 0.72 },
-  { opacity: 1, transform: 'translate3d(-50%, 0, 0) scale(1)' },
-];
-
-const MENU_CLOSE: Keyframe[] = [
-  { opacity: 1, transform: 'translate3d(-50%, 0, 0) scale(1)' },
-  { opacity: 0, transform: 'translate3d(-50%, 6px, 0) scale(0.94)' },
-];
-
-export function QualityMenu({ value, actual, tone, reducedMotion, onSelect, buttonClassName = '' }: Props) {
+export const QualityMenu = memo(function QualityMenu({
+  value,
+  actual,
+  tone,
+  reducedMotion,
+  onSelect,
+  buttonClassName = '',
+}: Props) {
   const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const animRef = useRef<Animation | null>(null);
-  const openRef = useRef(open);
-  openRef.current = open;
-
-  useLayoutEffect(() => {
-    const el = menuRef.current;
-    if (!el) {
-      if (open) setMounted(true);
-      return;
-    }
-    animRef.current?.cancel();
-    animRef.current = null;
-    if (reducedMotion) {
-      setMounted(open);
-      return;
-    }
-    if (open) {
-      animRef.current = el.animate(MENU_OPEN, {
-        duration: 240,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        fill: 'backwards',
-      });
-      return;
-    }
-    const anim = el.animate(MENU_CLOSE, {
-      duration: 150,
-      easing: 'cubic-bezier(0.4, 0, 1, 1)',
-      fill: 'forwards',
-    });
-    animRef.current = anim;
-    anim.onfinish = () => {
-      if (!openRef.current) setMounted(false);
-    };
-  }, [open, mounted, reducedMotion]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  const { mounted, panelRef } = useAnimatedPopover<HTMLDivElement>({
+    open,
+    onClose: close,
+    reducedMotion,
+    containerRef: wrapRef,
+  });
 
   const activeQuality = actual ?? value;
   const activeLabel = QUALITY_LABEL[activeQuality];
@@ -107,7 +57,7 @@ export function QualityMenu({ value, actual, tone, reducedMotion, onSelect, butt
 
       {mounted && (
         <div
-          ref={menuRef}
+          ref={panelRef}
           className={`qmenu ${tone === 'dark' ? 'dark' : 'light glass'}`}
           role="menu"
           aria-label="音质选择"
@@ -138,4 +88,4 @@ export function QualityMenu({ value, actual, tone, reducedMotion, onSelect, butt
       )}
     </div>
   );
-}
+});

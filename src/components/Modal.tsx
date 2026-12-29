@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import '../styles/dialogs.css';
 
 interface Props {
   open: boolean;

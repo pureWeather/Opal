@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   BarChart3,
   ChevronDown,
@@ -9,7 +9,8 @@ import {
   Search,
   Settings,
 } from 'lucide-react';
-import { useApp, type PageKind } from '../state/store';
+import { useLibrary, useNav, useUIActions, type PageKind } from '../state/store';
+import { FILTERS } from '../utils/format';
 import { Cover, PlatformDot } from './Cover';
 import { SegmentedControl } from './SegmentedControl';
 import { SidebarPlaylistsSkeleton } from './Skeletons';
@@ -26,19 +27,27 @@ const NAV: { kind: PageKind; label: string; Icon: IconComponent }[] = [
   { kind: 'cache', label: '缓存管理', Icon: Download },
 ];
 
-const FILTERS = [
-  { key: 'all', label: '全部' },
-  { key: 'netease', label: '网易云' },
-  { key: 'qqmusic', label: 'QQ音乐' },
-] as const;
-
-export function Sidebar() {
-  const app = useApp();
+export const Sidebar = memo(function Sidebar() {
+  const { page } = useNav();
+  const { navigate, openPlaylist, openDialog } = useUIActions();
+  const { accounts, filter, setFilter, feed, feedLoading, feedRefreshing } = useLibrary();
   const [openFavs, setOpenFavs] = useState(true);
 
-  const account = app.accounts.find((a) => a.isLoggedIn);
-  const logged = new Set(app.accounts.filter((a) => a.isLoggedIn).map((a) => a.platform));
-  const favs = (app.feed?.recommendedPlaylists ?? []).slice(0, 6);
+  const { account, hasNetease, hasQq } = useMemo(() => {
+    let firstLogged: (typeof accounts)[number] | undefined;
+    let netease = false;
+    let qq = false;
+    for (const a of accounts) {
+      if (!a.isLoggedIn) continue;
+      if (!firstLogged) firstLogged = a;
+      if (a.platform === 'netease') netease = true;
+      else if (a.platform === 'qqmusic') qq = true;
+    }
+    return { account: firstLogged, hasNetease: netease, hasQq: qq };
+  }, [accounts]);
+
+  const favs = useMemo(() => (feed?.recommendedPlaylists ?? []).slice(0, 6), [feed]);
+  const activeNavIdx = NAV.findIndex((item) => item.kind === page.kind);
 
   return (
     <aside className="sidebar">
@@ -46,20 +55,13 @@ export function Sidebar() {
         <WindowDots />
       </div>
 
-      <SegmentedControl
-        options={FILTERS}
-        value={app.filter}
-        onChange={app.setFilter}
-        ariaLabel="数据源"
-      />
+      <SegmentedControl options={FILTERS} value={filter} onChange={setFilter} ariaLabel="数据源" />
 
       <nav className="side-nav">
-        {NAV.some((item) => item.kind === app.page.kind) && (
+        {activeNavIdx >= 0 && (
           <div
             className="nav-indicator"
-            style={{
-              transform: `translateY(${NAV.findIndex((item) => item.kind === app.page.kind) * 38}px)`,
-            }}
+            style={{ transform: `translateY(${activeNavIdx * 38}px)` }}
             aria-hidden="true"
           />
         )}
@@ -67,8 +69,8 @@ export function Sidebar() {
           <button
             key={kind}
             type="button"
-            className={`nav-item${app.page.kind === kind ? ' on' : ''}`}
-            onClick={() => app.navigate({ kind })}
+            className={`nav-item${page.kind === kind ? ' on' : ''}`}
+            onClick={() => navigate({ kind })}
           >
             <Icon size={17} strokeWidth={1.85} />
             <span>{label}</span>
@@ -77,7 +79,7 @@ export function Sidebar() {
       </nav>
 
       <div className="side-scroll scroll">
-        {(favs.length > 0 || app.feedLoading) && (
+        {(favs.length > 0 || feedLoading) && (
           <section className="side-group">
             <div className="side-head">
               <button type="button" className="side-title" onClick={() => setOpenFavs((v) => !v)}>
@@ -86,14 +88,14 @@ export function Sidebar() {
               </button>
             </div>
             {openFavs &&
-              (favs.length > 0 && !app.feedRefreshing ? (
-                <ul key={app.filter} className="side-list stage-enter">
+              (favs.length > 0 && !feedRefreshing ? (
+                <ul key={filter} className="side-list stage-enter">
                   {favs.map((pl) => (
                     <li key={pl.id}>
                       <button
                         type="button"
                         className="side-item side-pl"
-                        onClick={() => app.navigate({ kind: 'playlist', platform: pl.platform, rawId: pl.rawId })}
+                        onClick={() => openPlaylist(pl.platform, pl.rawId)}
                       >
                         <Cover url={pl.coverUrl} className="side-thumb" iconSize={12} />
                         <span className="ellipsis">{pl.name}</span>
@@ -109,24 +111,29 @@ export function Sidebar() {
       </div>
 
       <div className="side-foot">
-        <button type="button" className="account-bar min0" onClick={() => app.openDialog('account')}>
+        <button type="button" className="account-bar min0" onClick={() => openDialog('account')}>
           <Cover url={account?.avatarUrl ?? null} className="acc-avatar" iconSize={14} />
           <span className="acc-name ellipsis min0">{account?.nickname ?? '未登录'}</span>
-          <span className="acc-dots" aria-label={`网易云${logged.has('netease') ? '已登录' : '未登录'}，QQ音乐${logged.has('qqmusic') ? '已登录' : '未登录'}`}>
-            <PlatformDot platform="netease" size={7} dim={!logged.has('netease')} />
-            <PlatformDot platform="qqmusic" size={7} dim={!logged.has('qqmusic')} />
+          <span
+            className="acc-dots"
+            aria-label={`网易云${hasNetease ? '已登录' : '未登录'}，QQ音乐${hasQq ? '已登录' : '未登录'}`}
+          >
+            <PlatformDot platform="netease" size={7} dim={!hasNetease} />
+            <PlatformDot platform="qqmusic" size={7} dim={!hasQq} />
           </span>
         </button>
         <button
           type="button"
           className="settings-pill"
           aria-label="设置"
-          onClick={() => app.openDialog('settings')}
+          onClick={() => openDialog('settings')}
         >
           <Settings size={16} strokeWidth={1.85} className="settings-gear" />
-          <span className="settings-label" aria-hidden="true">设置</span>
+          <span className="settings-label" aria-hidden="true">
+            设置
+          </span>
         </button>
       </div>
     </aside>
   );
-}
+});
