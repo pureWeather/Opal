@@ -109,37 +109,3 @@ export function AppProvider({ children }: { children: ReactNode }) {
     </UIProvider>
   );
 }
-
-/**
- * 临时兼容层：仅供未迁移的页面与组件在 Wave 2A 编译通过，Wave 2B 全面迁移至领域 hooks 后删除。
- * @deprecated 请改用 usePlaybackState / usePlaybackActions / usePlaybackTimeMs / useLibrary / useSettings / useUpdater / useNav / useOverlay / useUIActions / useToast
- */
-export function useApp() {
-  const nav = useNav();
-  const overlay = useOverlay();
-  const toast = useToast();
-  const ui = useUIActions();
-  const settings = useSettings();
-  const updater = useUpdater();
-  const library = useLibrary();
-  const playback = usePlaybackState();
-  const playbackActions = usePlaybackActions();
-  const currentTimeMs = usePlaybackTimeMs();
-  const durationMs = usePlaybackDurationMs();
-  const reloadFromStore = useReloadAll();
-
-  return {
-    ...library,
-    ...nav,
-    ...overlay,
-    ...ui,
-    ...settings,
-    ...updater,
-    ...playback,
-    ...playbackActions,
-    currentTimeMs,
-    durationMs,
-    toast,
-    reloadFromStore,
-  };
-}

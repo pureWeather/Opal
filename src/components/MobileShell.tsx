@@ -26,12 +26,7 @@ const NAV: { kind: PageKind; label: string; Icon: IconComponent }[] = [
 ];
 
 function progressFillStyle(ratio: number): CSSProperties {
-  const clamped = ratio.toFixed(4);
-  return {
-    '--mini-progress': clamped,
-    transform: `scaleX(${clamped})`,
-    transformOrigin: 'left center',
-  } as CSSProperties;
+  return { '--mini-progress': ratio.toFixed(4) } as CSSProperties;
 }
 
 const MobileMiniProgressLive = memo(function MobileMiniProgressLive() {

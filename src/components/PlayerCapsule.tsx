@@ -42,19 +42,6 @@ import { artistNames, formatTime } from '../utils/format';
 
 const DOCK_FALLBACK = ['#5c7cfa', '#495057', '#212529', '#12141a'];
 
-const SHEEN_SPOT_STYLE: CSSProperties = {
-  position: 'absolute',
-  top: '50%',
-  left: '38%',
-  width: 480,
-  height: 220,
-  marginTop: -110,
-  marginLeft: -240,
-  background: 'radial-gradient(240px 110px at 50% 50%, rgba(164, 214, 210, 0.18), transparent 72%)',
-  pointerEvents: 'none',
-  transform: 'translate3d(0, 0, 0)',
-};
-
 const CapsuleCurrentTime = memo(function CapsuleCurrentTime() {
   const sec = usePlaybackSecond();
   return <span className="time tnum">{formatTime(sec * 1000)}</span>;
@@ -180,7 +167,13 @@ export const PlayerCapsule = memo(function PlayerCapsule() {
   );
 
   const onPointerEnter = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    rectRef.current = e.currentTarget.getBoundingClientRect();
+    const r = e.currentTarget.getBoundingClientRect();
+    rectRef.current = r;
+    const sheen = sheenRef.current;
+    if (sheen) {
+      const dx = e.clientX - (r.left + r.width * 0.38);
+      sheen.style.transform = `translate3d(${dx.toFixed(1)}px, 0, 0)`;
+    }
   }, []);
 
   const onPointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
@@ -206,7 +199,7 @@ export const PlayerCapsule = memo(function PlayerCapsule() {
   }, []);
 
   const dockStyle = useMemo(
-    () => ({ '--cap-glow': dockPalette[0], '--mx': '-999px' }) as CSSProperties,
+    () => ({ '--cap-glow': dockPalette[0] }) as CSSProperties,
     [dockPalette],
   );
 
@@ -230,7 +223,7 @@ export const PlayerCapsule = memo(function PlayerCapsule() {
         onPointerLeave={onPointerLeave}
       >
         <div className="cap-sheen" aria-hidden="true">
-          <span ref={sheenRef} style={SHEEN_SPOT_STYLE} />
+          <span ref={sheenRef} className="cap-sheen-spot" />
         </div>
 
         <div className="cap-left min0">
