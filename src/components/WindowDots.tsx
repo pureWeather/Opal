@@ -1,7 +1,8 @@
+import { memo } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { windowClose, windowMinimize, windowToggleMaximize } from '../services/tauri';
 
-export function WindowDots() {
+export const WindowDots = memo(function WindowDots() {
   if (!isTauri()) return <div className="win-dots-gap" />;
   return (
     <div className="win-dots" data-tauri-drag-region>
@@ -53,4 +54,4 @@ export function WindowDots() {
       </button>
     </div>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import {
   ChevronDown,
   Heart,
@@ -12,7 +12,21 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { PLAYBACK_MODE_LABEL, useApp } from '../state/store';
+import {
+  PLAYBACK_MODE_LABEL,
+  playbackClock,
+  useOverlay,
+  usePlaybackActions,
+  usePlaybackDurationMs,
+  usePlaybackSecond,
+  usePlaybackState,
+  usePlaybackTimeMs,
+  useSettings,
+  useUIActions,
+  type SeekbarStyle,
+} from '../state/store';
+import { useImmersiveMorph } from '../hooks/useImmersiveMorph';
+import type { AudioQuality, LyricDocument, Track } from '../types/music';
 import { AlbumCoverStage, CoverStyleMenu, PlaybackModeIcon } from './AlbumCoverStage';
 import { FluidCoverCanvas } from './FluidCoverCanvas';
 import { DepthLyricsView } from './DepthLyricsView';
@@ -22,234 +36,208 @@ import { BlurSwapText, MorphToggleIcon } from './MotionPrimitives';
 import { QualityMenu } from './QualityMenu';
 import { VolumeSlider } from './VolumeSlider';
 import { artistNames, formatTime } from '../utils/format';
+import '../styles/immersive.css';
 
-interface MorphRects {
-  capsule: DOMRect | null;
-  cover: DOMRect | null;
-}
+const ImmersiveSeekbarLive = memo(function ImmersiveSeekbarLive({
+  playing,
+  reducedMotion,
+  variant,
+  seed,
+  onSeek,
+}: {
+  playing: boolean;
+  reducedMotion: boolean;
+  variant: SeekbarStyle;
+  seed: string;
+  onSeek: (ms: number) => void;
+}) {
+  const currentTimeMs = usePlaybackTimeMs();
+  const durationMs = usePlaybackDurationMs();
+  return (
+    <SquigglySeekbar
+      progressMs={currentTimeMs}
+      durationMs={durationMs}
+      playing={playing}
+      reducedMotion={reducedMotion}
+      variant={variant}
+      seed={seed}
+      onSeek={onSeek}
+    />
+  );
+});
 
-function resolveOriginRects(open: boolean, stored: MorphRects | null): MorphRects {
-  if (open && stored?.capsule && stored.capsule.width > 0) {
-    return stored;
+const ImmersiveSeekbar = memo(function ImmersiveSeekbar({
+  active,
+  playing,
+  reducedMotion,
+  variant,
+  seed,
+  onSeek,
+}: {
+  active: boolean;
+  playing: boolean;
+  reducedMotion: boolean;
+  variant: SeekbarStyle;
+  seed: string;
+  onSeek: (ms: number) => void;
+}) {
+  if (active) {
+    return (
+      <ImmersiveSeekbarLive
+        playing={playing}
+        reducedMotion={reducedMotion}
+        variant={variant}
+        seed={seed}
+        onSeek={onSeek}
+      />
+    );
   }
-  const liveCap = document.querySelector<HTMLElement>('[data-player-capsule]');
-  const liveCov = document.querySelector<HTMLElement>('[data-player-cover]');
-  return {
-    capsule: liveCap ? liveCap.getBoundingClientRect() : (stored?.capsule ?? null),
-    cover: liveCov ? liveCov.getBoundingClientRect() : (stored?.cover ?? null),
-  };
-}
+  return (
+    <SquigglySeekbar
+      progressMs={playbackClock.getTime()}
+      durationMs={playbackClock.getDuration()}
+      playing={false}
+      reducedMotion={reducedMotion}
+      variant={variant}
+      seed={seed}
+      onSeek={onSeek}
+    />
+  );
+});
 
-function capsuleClipInset(rect: DOMRect | null, w: number, h: number): string {
-  if (!rect || rect.width <= 0 || rect.height <= 0) {
-    const top = Math.max(0, h - 84);
-    const side = Math.round(w * 0.18);
-    return `inset(${top}px ${side}px 16px ${side}px round 34px)`;
-  }
-  const top = Math.max(0, rect.top);
-  const right = Math.max(0, w - rect.right);
-  const bottom = Math.max(0, h - rect.bottom);
-  const left = Math.max(0, rect.left);
-  const radius = Math.round(rect.height / 2);
-  return `inset(${top.toFixed(1)}px ${right.toFixed(1)}px ${bottom.toFixed(1)}px ${left.toFixed(1)}px round ${radius}px)`;
-}
+const ImmersiveElapsedTime = memo(function ImmersiveElapsedTime() {
+  const sec = usePlaybackSecond();
+  return <span>{formatTime(sec * 1000)}</span>;
+});
+
+const ImmersiveRemainingTime = memo(function ImmersiveRemainingTime() {
+  const sec = usePlaybackSecond();
+  const durationMs = usePlaybackDurationMs();
+  const restSec = Math.max(0, Math.floor(durationMs / 1000) - sec);
+  return <span>-{formatTime(restSec * 1000)}</span>;
+});
+
+const ImmersiveLyricsLive = memo(function ImmersiveLyricsLive({
+  lyric,
+  loading,
+  showTranslation,
+  reducedMotion,
+  onSeek,
+}: {
+  lyric: LyricDocument | null;
+  loading: boolean;
+  showTranslation: boolean;
+  reducedMotion: boolean;
+  onSeek: (ms: number) => void;
+}) {
+  const currentTimeMs = usePlaybackTimeMs();
+  return (
+    <DepthLyricsView
+      lyric={lyric}
+      loading={loading}
+      currentTimeMs={currentTimeMs}
+      showTranslation={showTranslation}
+      reducedMotion={reducedMotion}
+      onSeek={onSeek}
+    />
+  );
+});
+
+const ImmersiveCommentButton = memo(function ImmersiveCommentButton({
+  track,
+  onOpen,
+}: {
+  track: Track;
+  onOpen: (track: Track) => void;
+}) {
+  const { commentsTrack } = useOverlay();
+  const active = commentsTrack?.id === track.id;
+  return (
+    <button
+      type="button"
+      className={`imm-tool-btn${active ? ' on' : ''}`}
+      aria-label="查看评论"
+      aria-pressed={active}
+      title="查看评论"
+      onClick={() => onOpen(track)}
+    >
+      <MessageSquare size={15} />
+    </button>
+  );
+});
 
 export function ImmersivePlayer({ open }: { open: boolean }) {
-  const app = useApp();
+  const { setImmersive, openDialog, openComments, immersiveOriginRef } = useUIActions();
+  const { settings, reducedMotion, patchSettings } = useSettings();
+  const {
+    queue,
+    currentTrack: track,
+    payload,
+    isPlaying,
+    playbackMode,
+    volume,
+    lyric,
+    lyricLoading,
+    liked,
+    coverStyle,
+    seekbarStyle,
+  } = usePlaybackState();
+  const {
+    togglePlay,
+    next,
+    prev,
+    seekTo,
+    setVolume,
+    playQueueIndex,
+    reorderQueueItems,
+    removeQueueItem,
+    cyclePlaybackMode,
+    setCoverStyle,
+    toggleLike,
+  } = usePlaybackActions();
+
   const [showTranslation, setShowTranslation] = useState(true);
   const [rightTab, setRightTab] = useState<'lyrics' | 'queue'>('lyrics');
-  const [mounted, setMounted] = useState(open);
-  const rootRef = useRef<HTMLDivElement>(null);
+
   const topRef = useRef<HTMLElement>(null);
   const coverWrapRef = useRef<HTMLDivElement>(null);
   const lowerRef = useRef<HTMLDivElement>(null);
   const rightRef = useRef<HTMLElement>(null);
-  const animsRef = useRef<Animation[]>([]);
-  const openRef = useRef(open);
-  openRef.current = open;
 
-  const track = app.currentTrack;
+  const { mounted, morphing, rootRef } = useImmersiveMorph({
+    open,
+    reducedMotion,
+    originRef: immersiveOriginRef,
+    variant: 'desktop',
+    refs: { top: topRef, cover: coverWrapRef, lower: lowerRef, right: rightRef },
+  });
 
-  useLayoutEffect(() => {
-    if (open) setMounted(true);
-  }, [open]);
-
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    if (!mounted || !root) return;
-
-    animsRef.current.forEach((a) => a.cancel());
-    animsRef.current = [];
-
-    if (app.reducedMotion) {
-      if (!open) setMounted(false);
-      return;
-    }
-
-    const w = Math.max(1, root.clientWidth || window.innerWidth);
-    const h = Math.max(1, root.clientHeight || window.innerHeight);
-    const { capsule: capRect, cover: fromCoverRect } = resolveOriginRects(open, app.immersiveOriginRef.current);
-    const collapsedClip = capsuleClipInset(capRect, w, h);
-    const expandedClip = 'inset(0px 0px 0px 0px round 0px)';
-
-    const coverEl = coverWrapRef.current;
-    const lowerEl = lowerRef.current;
-    const rightEl = rightRef.current;
-    const topEl = topRef.current;
-
-    let coverDelta: { dx: number; dy: number; scale: number } | null = null;
-    if (coverEl && fromCoverRect && fromCoverRect.width > 0) {
-      const targetRect = coverEl.getBoundingClientRect();
-      if (targetRect.width > 0) {
-        coverDelta = {
-          dx: fromCoverRect.left + fromCoverRect.width / 2 - (targetRect.left + targetRect.width / 2),
-          dy: fromCoverRect.top + fromCoverRect.height / 2 - (targetRect.top + targetRect.height / 2),
-          scale: Math.max(0.1, Math.min(1, fromCoverRect.width / targetRect.width)),
-        };
-      }
-    }
-
-    if (open) {
-      const sheetAnim = root.animate(
-        [
-          { clipPath: collapsedClip, opacity: 0.72 },
-          { clipPath: expandedClip, opacity: 1 },
-        ],
-        { duration: 480, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'both' },
-      );
-      animsRef.current.push(sheetAnim);
-
-      if (coverEl) {
-        const startTransform = coverDelta
-          ? `translate3d(${coverDelta.dx.toFixed(1)}px, ${coverDelta.dy.toFixed(1)}px, 0) scale(${coverDelta.scale.toFixed(3)})`
-          : 'translate3d(0, 36px, 0) scale(0.74)';
-        const overshootX = coverDelta ? (-coverDelta.dx * 0.025).toFixed(1) : '0';
-        const coverAnim = coverEl.animate(
-          [
-            { transform: startTransform, opacity: 0.85 },
-            { transform: `translate3d(${overshootX}px, -6px, 0) scale(1.032)`, opacity: 1, offset: 0.68 },
-            { transform: 'translate3d(0, 1px, 0) scale(0.996)', opacity: 1, offset: 0.86 },
-            { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
-          ],
-          { duration: 620, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' },
-        );
-        animsRef.current.push(coverAnim);
-      }
-
-      if (lowerEl) {
-        const lowerAnim = lowerEl.animate(
-          [
-            { opacity: 0, transform: 'translate3d(0, 26px, 0) scale(0.96)' },
-            { opacity: 1, transform: 'translate3d(0, -3px, 0) scale(1.008)', offset: 0.72 },
-            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
-          ],
-          { duration: 540, delay: 70, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' },
-        );
-        animsRef.current.push(lowerAnim);
-      }
-
-      if (rightEl) {
-        const rightAnim = rightEl.animate(
-          [
-            { opacity: 0, transform: 'translate3d(0, 32px, 0)' },
-            { opacity: 1, transform: 'translate3d(0, -3px, 0)', offset: 0.74 },
-            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-          ],
-          { duration: 580, delay: 95, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' },
-        );
-        animsRef.current.push(rightAnim);
-      }
-
-      if (topEl) {
-        const topAnim = topEl.animate(
-          [
-            { opacity: 0, transform: 'translate3d(0, -8px, 0)' },
-            { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-          ],
-          { duration: 360, delay: 120, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' },
-        );
-        animsRef.current.push(topAnim);
-      }
-    } else {
-      const sheetAnim = root.animate(
-        [
-          { clipPath: expandedClip, opacity: 1 },
-          { clipPath: collapsedClip, opacity: 0.88, offset: 0.78 },
-          { clipPath: collapsedClip, opacity: 0 },
-        ],
-        { duration: 380, easing: 'cubic-bezier(0.32, 0.08, 0.24, 1)', fill: 'forwards' },
-      );
-      animsRef.current.push(sheetAnim);
-
-      if (coverEl && coverDelta) {
-        const coverBack = coverEl.animate(
-          [
-            { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
-            {
-              transform: `translate3d(${coverDelta.dx.toFixed(1)}px, ${coverDelta.dy.toFixed(1)}px, 0) scale(${coverDelta.scale.toFixed(3)})`,
-              opacity: 0.9,
-            },
-          ],
-          { duration: 340, easing: 'cubic-bezier(0.32, 0.08, 0.24, 1)', fill: 'forwards' },
-        );
-        animsRef.current.push(coverBack);
-      }
-
-      if (lowerEl) {
-        animsRef.current.push(
-          lowerEl.animate(
-            [
-              { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-              { opacity: 0, transform: 'translate3d(0, 14px, 0)' },
-            ],
-            { duration: 180, easing: 'ease-out', fill: 'forwards' },
-          ),
-        );
-      }
-
-      if (rightEl) {
-        animsRef.current.push(
-          rightEl.animate(
-            [
-              { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-              { opacity: 0, transform: 'translate3d(0, 16px, 0)' },
-            ],
-            { duration: 180, easing: 'ease-out', fill: 'forwards' },
-          ),
-        );
-      }
-
-      if (topEl) {
-        animsRef.current.push(
-          topEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-out', fill: 'forwards' }),
-        );
-      }
-
-      void sheetAnim.finished.then(
-        () => {
-          if (!openRef.current) setMounted(false);
-        },
-        () => {},
-      );
-    }
-  }, [open, mounted, app.reducedMotion, app.immersiveOriginRef]);
+  const handleSelectQuality = useCallback(
+    (q: AudioQuality) => patchSettings({ preferredQuality: q }),
+    [patchSettings],
+  );
 
   if (!track || !mounted) return null;
 
-  const resolved = app.payload?.resolvedTrack ?? track;
+  const resolved = payload?.resolvedTrack ?? track;
   const cover = resolved.coverUrl ?? track.coverUrl;
-  const liked = app.liked.has(resolved.id);
-  const muted = app.volume <= 0.001;
-  const restMs = Math.max(0, app.durationMs - app.currentTimeMs);
-  const hasTranslation = Boolean(app.lyric?.lines.some((l) => Boolean(l.translation)));
+  const isLiked = liked.has(resolved.id);
+  const muted = volume <= 0.001;
+  const hasTranslation = Boolean(lyric?.hasTranslation);
 
   return (
     <div ref={rootRef} className={`immersive${open ? ' open' : ''}`} aria-hidden={!open}>
-      <FluidCoverCanvas coverUrl={cover} seed={track.id} reducedMotion={app.reducedMotion || !open} />
+      <FluidCoverCanvas
+        coverUrl={cover}
+        seed={track.id}
+        reducedMotion={reducedMotion}
+        playing={isPlaying}
+        paused={morphing || !open}
+      />
 
       <div className="imm-inner">
         <header ref={topRef} className="imm-top" data-tauri-drag-region>
-          <button type="button" className="imm-btn" aria-label="收起" onClick={() => app.setImmersive(false)}>
+          <button type="button" className="imm-btn" aria-label="收起" onClick={() => setImmersive(false)}>
             <ChevronDown size={20} />
           </button>
           <div className="imm-drag" data-tauri-drag-region />
@@ -257,12 +245,12 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
 
         <div className="imm-body">
           <section className="imm-left">
-            <div ref={coverWrapRef} className={`imm-cover-wrap${app.isPlaying ? ' playing' : ''}`}>
+            <div ref={coverWrapRef} className={`imm-cover-wrap${isPlaying ? ' playing' : ''}`}>
               <AlbumCoverStage
                 url={cover}
-                style={app.coverStyle}
-                playing={app.isPlaying && open}
-                reducedMotion={app.reducedMotion}
+                style={coverStyle}
+                playing={isPlaying && open}
+                reducedMotion={reducedMotion}
                 iconSize={44}
               />
             </div>
@@ -282,16 +270,16 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
                   <button
                     type="button"
                     className="imm-btn"
-                    aria-label={liked ? '取消喜欢' : '喜欢'}
-                    onClick={() => app.toggleLike(resolved)}
+                    aria-label={isLiked ? '取消喜欢' : '喜欢'}
+                    onClick={() => toggleLike(resolved)}
                   >
-                    <Heart size={18} className={liked ? 'liked heart-pop' : ''} />
+                    <Heart size={18} className={isLiked ? 'liked heart-pop' : ''} />
                   </button>
                   <button
                     type="button"
                     className="imm-btn"
                     aria-label="换源"
-                    onClick={() => app.openDialog('fallback')}
+                    onClick={() => openDialog('fallback')}
                   >
                     <ListPlus size={18} />
                   </button>
@@ -299,26 +287,25 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
               </div>
 
               <div className="imm-progress">
-                <SquigglySeekbar
-                  progressMs={app.currentTimeMs}
-                  durationMs={app.durationMs}
-                  playing={app.isPlaying && open}
-                  reducedMotion={app.reducedMotion}
-                  variant={app.seekbarStyle}
+                <ImmersiveSeekbar
+                  active={open}
+                  playing={isPlaying && open}
+                  reducedMotion={reducedMotion}
+                  variant={seekbarStyle}
                   seed={resolved.id}
-                  onSeek={app.seekTo}
+                  onSeek={seekTo}
                 />
                 <div className="imm-times tnum">
-                  <span>{formatTime(app.currentTimeMs)}</span>
+                  <ImmersiveElapsedTime />
                   <QualityMenu
-                    value={app.settings.preferredQuality}
-                    actual={app.payload?.quality}
+                    value={settings.preferredQuality}
+                    actual={payload?.quality}
                     tone="dark"
-                    reducedMotion={app.reducedMotion}
-                    onSelect={(q) => app.patchSettings({ preferredQuality: q })}
+                    reducedMotion={reducedMotion}
+                    onSelect={handleSelectQuality}
                     buttonClassName="imm-chip"
                   />
-                  <span>-{formatTime(restMs)}</span>
+                  <ImmersiveRemainingTime />
                 </div>
               </div>
 
@@ -326,34 +313,34 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
                 <button
                   type="button"
                   className="imm-ctrl"
-                  aria-label={`播放模式：${PLAYBACK_MODE_LABEL[app.playbackMode]}`}
-                  title={PLAYBACK_MODE_LABEL[app.playbackMode]}
-                  onClick={app.cyclePlaybackMode}
+                  aria-label={`播放模式：${PLAYBACK_MODE_LABEL[playbackMode]}`}
+                  title={PLAYBACK_MODE_LABEL[playbackMode]}
+                  onClick={cyclePlaybackMode}
                 >
-                  <PlaybackModeIcon mode={app.playbackMode} size={18} />
+                  <PlaybackModeIcon mode={playbackMode} size={18} />
                 </button>
-                <button type="button" className="imm-ctrl" aria-label="上一首" onClick={app.prev}>
+                <button type="button" className="imm-ctrl" aria-label="上一首" onClick={prev}>
                   <SkipBack size={23} fill="currentColor" />
                 </button>
                 <button
                   type="button"
                   className="imm-ctrl main"
-                  aria-label={app.isPlaying ? '暂停' : '播放'}
-                  onClick={app.togglePlay}
+                  aria-label={isPlaying ? '暂停' : '播放'}
+                  onClick={togglePlay}
                 >
                   <MorphToggleIcon
-                    active={app.isPlaying}
+                    active={isPlaying}
                     activeIcon={<Pause size={30} fill="currentColor" />}
                     inactiveIcon={<Play size={30} fill="currentColor" />}
                   />
                 </button>
-                <button type="button" className="imm-ctrl" aria-label="下一首" onClick={app.next}>
+                <button type="button" className="imm-ctrl" aria-label="下一首" onClick={next}>
                   <SkipForward size={23} fill="currentColor" />
                 </button>
                 <CoverStyleMenu
-                  value={app.coverStyle}
-                  reducedMotion={app.reducedMotion}
-                  onSelect={app.setCoverStyle}
+                  value={coverStyle}
+                  reducedMotion={reducedMotion}
+                  onSelect={setCoverStyle}
                 />
               </div>
 
@@ -362,7 +349,7 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
                   type="button"
                   className="imm-btn"
                   aria-label={muted ? '取消静音' : '静音'}
-                  onClick={() => app.setVolume(muted ? 0.8 : 0)}
+                  onClick={() => setVolume(muted ? 0.8 : 0)}
                 >
                   <MorphToggleIcon
                     active={muted}
@@ -370,7 +357,7 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
                     inactiveIcon={<Volume2 size={16} />}
                   />
                 </button>
-                <VolumeSlider value={app.volume} onChange={app.setVolume} tone="dark" className="imm-vol-slider" />
+                <VolumeSlider value={volume} onChange={setVolume} tone="dark" className="imm-vol-slider" />
               </div>
             </div>
           </section>
@@ -379,29 +366,40 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
             <div className="imm-lyrics-box">
               {rightTab === 'lyrics' ? (
                 <div key="lyrics" className="imm-pane stage-enter">
-                  <DepthLyricsView
-                    lyric={app.lyric}
-                    loading={app.lyricLoading}
-                    currentTimeMs={app.currentTimeMs}
-                    showTranslation={showTranslation}
-                    reducedMotion={app.reducedMotion}
-                    onSeek={app.seekTo}
-                  />
+                  {open ? (
+                    <ImmersiveLyricsLive
+                      lyric={lyric}
+                      loading={lyricLoading}
+                      showTranslation={showTranslation}
+                      reducedMotion={reducedMotion}
+                      onSeek={seekTo}
+                    />
+                  ) : (
+                    <DepthLyricsView
+                      lyric={lyric}
+                      loading={lyricLoading}
+                      currentTimeMs={playbackClock.getTime()}
+                      showTranslation={showTranslation}
+                      reducedMotion={reducedMotion}
+                      onSeek={seekTo}
+                    />
+                  )}
                 </div>
               ) : (
                 <div key="queue" className="imm-pane imm-queue-pane stage-enter">
                   <div className="imm-queue-head">
                     <h2>接下来播放</h2>
-                    <span className="imm-queue-count tnum">{app.queue.items.length} 首</span>
+                    <span className="imm-queue-count tnum">{queue.items.length} 首</span>
                   </div>
                   <div className="imm-queue-scroll scroll">
-                    {app.queue.items.length > 0 ? (
+                    {queue.items.length > 0 ? (
                       <QueueList
-                        queue={app.queue}
-                        isPlaying={app.isPlaying}
-                        onPlay={app.playQueueIndex}
-                        onRemove={app.removeQueueItem}
-                        onReorder={app.reorderQueueItems}
+                        queue={queue}
+                        isPlaying={isPlaying}
+                        tone="dark"
+                        onPlay={playQueueIndex}
+                        onRemove={removeQueueItem}
+                        onReorder={reorderQueueItems}
                       />
                     ) : (
                       <p className="lyrics-empty">队列是空的</p>
@@ -433,16 +431,7 @@ export function ImmersivePlayer({ open }: { open: boolean }) {
               >
                 <ListMusic size={15} />
               </button>
-              <button
-                type="button"
-                className={`imm-tool-btn${app.commentsTrack?.id === resolved.id ? ' on' : ''}`}
-                aria-label="查看评论"
-                aria-pressed={app.commentsTrack?.id === resolved.id}
-                title="查看评论"
-                onClick={() => app.openComments(resolved)}
-              >
-                <MessageSquare size={15} />
-              </button>
+              <ImmersiveCommentButton track={resolved} onOpen={openComments} />
             </div>
           </section>
         </div>

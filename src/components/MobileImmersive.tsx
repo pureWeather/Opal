@@ -1,5 +1,6 @@
 import {
-  useLayoutEffect,
+  memo,
+  useCallback,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -17,7 +18,22 @@ import {
   SkipBack,
   SkipForward,
 } from 'lucide-react';
-import { PLAYBACK_MODE_LABEL, useApp } from '../state/store';
+import {
+  PLAYBACK_MODE_LABEL,
+  playbackClock,
+  useOverlay,
+  usePlaybackActions,
+  usePlaybackDurationMs,
+  usePlaybackSecond,
+  usePlaybackState,
+  usePlaybackTimeMs,
+  useSettings,
+  useUIActions,
+  type SeekbarStyle,
+} from '../state/store';
+import { useImmersiveMorph } from '../hooks/useImmersiveMorph';
+import { useSheetDragDismiss } from '../hooks/useSheetDragDismiss';
+import type { AudioQuality, LyricDocument, LyricLine, Track } from '../types/music';
 import { AlbumCoverStage, CoverStyleMenu, PlaybackModeIcon } from './AlbumCoverStage';
 import { FluidCoverCanvas } from './FluidCoverCanvas';
 import { DepthLyricsView } from './DepthLyricsView';
@@ -27,219 +43,279 @@ import { Cover } from './Cover';
 import { QueueList } from './QueueList';
 import { QualityMenu } from './QualityMenu';
 import { artistNames, formatTime } from '../utils/format';
+import '../styles/immersive.css';
 
 type SubView = 'cover' | 'lyrics' | 'queue';
 
-interface DragState {
-  startX: number;
-  startY: number;
-  startT: number;
-  dy: number;
+function findLyricIndex(lines: LyricLine[], timeMs: number): number {
+  let lo = 0;
+  let hi = lines.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lines[mid].startMs <= timeMs) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
+const MobileSeekbarLive = memo(function MobileSeekbarLive({
+  playing,
+  reducedMotion,
+  variant,
+  seed,
+  onSeek,
+}: {
+  playing: boolean;
+  reducedMotion: boolean;
+  variant: SeekbarStyle;
+  seed: string;
+  onSeek: (ms: number) => void;
+}) {
+  const currentTimeMs = usePlaybackTimeMs();
+  const durationMs = usePlaybackDurationMs();
+  return (
+    <SquigglySeekbar
+      progressMs={currentTimeMs}
+      durationMs={durationMs}
+      playing={playing}
+      reducedMotion={reducedMotion}
+      variant={variant}
+      seed={seed}
+      onSeek={onSeek}
+    />
+  );
+});
+
+const MobileSeekbar = memo(function MobileSeekbar({
+  active,
+  playing,
+  reducedMotion,
+  variant,
+  seed,
+  onSeek,
+}: {
   active: boolean;
+  playing: boolean;
+  reducedMotion: boolean;
+  variant: SeekbarStyle;
+  seed: string;
+  onSeek: (ms: number) => void;
+}) {
+  if (active) {
+    return (
+      <MobileSeekbarLive
+        playing={playing}
+        reducedMotion={reducedMotion}
+        variant={variant}
+        seed={seed}
+        onSeek={onSeek}
+      />
+    );
+  }
+  return (
+    <SquigglySeekbar
+      progressMs={playbackClock.getTime()}
+      durationMs={playbackClock.getDuration()}
+      playing={false}
+      reducedMotion={reducedMotion}
+      variant={variant}
+      seed={seed}
+      onSeek={onSeek}
+    />
+  );
+});
+
+const MobileElapsedTime = memo(function MobileElapsedTime() {
+  const sec = usePlaybackSecond();
+  return <span>{formatTime(sec * 1000)}</span>;
+});
+
+const MobileRemainingTime = memo(function MobileRemainingTime() {
+  const sec = usePlaybackSecond();
+  const durationMs = usePlaybackDurationMs();
+  const restSec = Math.max(0, Math.floor(durationMs / 1000) - sec);
+  return <span>-{formatTime(restSec * 1000)}</span>;
+});
+
+function renderLyricPreview(lines: LyricLine[], timeMs: number) {
+  const previewIdx = findLyricIndex(lines, timeMs);
+  const previewLine = previewIdx >= 0 ? lines[previewIdx] : null;
+  const previewSub =
+    previewLine?.translation ?? (previewIdx >= 0 ? (lines[previewIdx + 1]?.text ?? null) : null);
+  return (
+    <div className="m-lyric-preview">
+      <span className="m-lyric-preview-line ellipsis">{previewLine?.text ?? ''}</span>
+      <span className="m-lyric-preview-sub ellipsis">{previewSub ?? ''}</span>
+    </div>
+  );
+}
+
+const MobileLyricPreviewLive = memo(function MobileLyricPreviewLive({
+  lines,
+}: {
+  lines: LyricLine[];
+}) {
+  const currentTimeMs = usePlaybackTimeMs();
+  return renderLyricPreview(lines, currentTimeMs);
+});
+
+const MobileLyricPreview = memo(function MobileLyricPreview({
+  active,
+  lines,
+}: {
+  active: boolean;
+  lines: LyricLine[];
+}) {
+  if (active) return <MobileLyricPreviewLive lines={lines} />;
+  return renderLyricPreview(lines, playbackClock.getTime());
+});
+
+const MobileLyricsLive = memo(function MobileLyricsLive({
+  lyric,
+  loading,
+  showTranslation,
+  reducedMotion,
+  onSeek,
+  onTapStage,
+}: {
+  lyric: LyricDocument | null;
+  loading: boolean;
+  showTranslation: boolean;
+  reducedMotion: boolean;
+  onSeek: (ms: number) => void;
+  onTapStage: () => void;
+}) {
+  const currentTimeMs = usePlaybackTimeMs();
+  return (
+    <DepthLyricsView
+      lyric={lyric}
+      loading={loading}
+      currentTimeMs={currentTimeMs}
+      showTranslation={showTranslation}
+      reducedMotion={reducedMotion}
+      onSeek={onSeek}
+      tapToToggle
+      onTapStage={onTapStage}
+    />
+  );
+});
+
+const MobileCommentButton = memo(function MobileCommentButton({
+  track,
+  onOpen,
+}: {
+  track: Track;
+  onOpen: (track: Track) => void;
+}) {
+  const { commentsTrack } = useOverlay();
+  const active = commentsTrack?.id === track.id;
+  return (
+    <button
+      type="button"
+      className={`m-imm-foot-btn${active ? ' on' : ''}`}
+      aria-label="查看评论"
+      title="查看评论"
+      aria-pressed={active}
+      onClick={() => onOpen(track)}
+    >
+      <MessageSquare size={19} />
+    </button>
+  );
+});
+
+const EMPTY_LINES: LyricLine[] = [];
+
+function canStartSheetDrag(e: ReactPointerEvent<HTMLElement>): boolean {
+  const target = e.target as HTMLElement;
+  if (!target.closest('.m-imm-top, .m-cover-view')) return false;
+  return !target.closest(
+    'button, input, [role="slider"], .qmenu-wrap, .lyrics-scroll, .m-queue-list',
+  );
 }
 
 export function MobileImmersive({ open }: { open: boolean }) {
-  const app = useApp();
+  const { setImmersive, openDialog, openComments, immersiveOriginRef } = useUIActions();
+  const { settings, reducedMotion, patchSettings } = useSettings();
+  const {
+    queue,
+    currentTrack: track,
+    payload,
+    isPlaying,
+    playbackMode,
+    lyric,
+    lyricLoading,
+    liked,
+    coverStyle,
+    seekbarStyle,
+  } = usePlaybackState();
+  const {
+    togglePlay,
+    next,
+    prev,
+    seekTo,
+    playQueueIndex,
+    reorderQueueItems,
+    removeQueueItem,
+    cyclePlaybackMode,
+    setCoverStyle,
+    toggleLike,
+  } = usePlaybackActions();
+
   const [sub, setSub] = useState<SubView>('cover');
   const [showTranslation, setShowTranslation] = useState(true);
-  const [mounted, setMounted] = useState(open);
-  const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const animsRef = useRef<Animation[]>([]);
-  const dragRef = useRef<DragState | null>(null);
-  const draggedRef = useRef(false);
-  const dragResetTimerRef = useRef<number | null>(null);
   const dragDismissYRef = useRef<number | null>(null);
-  const openRef = useRef(open);
-  openRef.current = open;
-  const track = app.currentTrack;
 
-  useLayoutEffect(() => {
-    if (open) setMounted(true);
-  }, [open]);
+  const closeImmersive = useCallback(() => setImmersive(false), [setImmersive]);
+  const returnToCover = useCallback(() => setSub('cover'), []);
+  const handleSelectQuality = useCallback(
+    (q: AudioQuality) => patchSettings({ preferredQuality: q }),
+    [patchSettings],
+  );
 
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    if (!mounted || !root) return;
-    animsRef.current.forEach((a) => a.cancel());
-    animsRef.current = [];
-    if (app.reducedMotion) {
-      if (!open) setMounted(false);
-      return;
-    }
-    const stored = app.immersiveOriginRef.current?.capsule ?? null;
-    const liveCap = document.querySelector<HTMLElement>('[data-player-capsule]');
-    const rect = open && stored && stored.width > 0 ? stored : liveCap ? liveCap.getBoundingClientRect() : stored;
-    const w = Math.max(1, root.clientWidth || window.innerWidth);
-    const h = Math.max(1, root.clientHeight || window.innerHeight);
-    const collapsed =
-      rect && rect.width > 0 && rect.height > 0
-        ? `inset(${Math.max(0, rect.top).toFixed(1)}px ${Math.max(0, w - rect.right).toFixed(1)}px ${Math.max(0, h - rect.bottom).toFixed(1)}px ${Math.max(0, rect.left).toFixed(1)}px round ${Math.round(rect.height / 2)}px)`
-        : `inset(${Math.max(0, h - 76)}px 12px 12px 12px round 28px)`;
-    const expanded = 'inset(0px 0px 0px 0px round 0px)';
+  const { mounted, morphing, rootRef } = useImmersiveMorph({
+    open,
+    reducedMotion,
+    originRef: immersiveOriginRef,
+    variant: 'mobile',
+    refs: { body: bodyRef },
+    dragDismissYRef,
+  });
 
-    if (open) {
-      animsRef.current.push(
-        root.animate(
-          [
-            { clipPath: collapsed, opacity: 0.72 },
-            { clipPath: expanded, opacity: 1 },
-          ],
-          { duration: 460, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'both' },
-        ),
-      );
-      if (bodyRef.current) {
-        animsRef.current.push(
-          bodyRef.current.animate(
-            [
-              { transform: 'translate3d(0, 34px, 0) scale(0.94)', opacity: 0.35 },
-              { transform: 'translate3d(0, -4px, 0) scale(1.015)', opacity: 1, offset: 0.7 },
-              { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
-            ],
-            { duration: 540, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' },
-          ),
-        );
-      }
-    } else {
-      const dragY = dragDismissYRef.current;
-      dragDismissYRef.current = null;
-      const anim =
-        dragY !== null
-          ? root.animate(
-              [
-                {
-                  transform: `translate3d(0, ${dragY.toFixed(1)}px, 0) scale(${(1 - Math.min(dragY / 2200, 0.06)).toFixed(4)})`,
-                  borderRadius: `${Math.min(dragY * 0.2, 28).toFixed(1)}px`,
-                  opacity: 1,
-                },
-                {
-                  transform: `translate3d(0, ${Math.max(h, dragY + 260).toFixed(1)}px, 0) scale(0.92)`,
-                  borderRadius: '28px',
-                  opacity: 0.2,
-                },
-              ],
-              { duration: 260, easing: 'cubic-bezier(0.32, 0.08, 0.24, 1)', fill: 'forwards' },
-            )
-          : root.animate(
-              [
-                { clipPath: expanded, opacity: 1 },
-                { clipPath: collapsed, opacity: 0.85, offset: 0.78 },
-                { clipPath: collapsed, opacity: 0 },
-              ],
-              { duration: 340, easing: 'cubic-bezier(0.32, 0.08, 0.24, 1)', fill: 'forwards' },
-            );
-      animsRef.current.push(anim);
-      void anim.finished.then(
-        () => {
-          if (!openRef.current) setMounted(false);
-        },
-        () => {},
-      );
-    }
-  }, [open, mounted, app.reducedMotion, app.immersiveOriginRef]);
-
-  const onDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!open) return;
-    const target = e.target as HTMLElement;
-    if (!target.closest('.m-imm-top, .m-cover-view')) return;
-    if (target.closest('button, input, [role="slider"], .qmenu-wrap, .lyrics-scroll, .m-queue-list')) return;
-    if (dragResetTimerRef.current !== null) {
-      window.clearTimeout(dragResetTimerRef.current);
-      dragResetTimerRef.current = null;
-    }
-    draggedRef.current = false;
-    dragRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      startT: performance.now(),
-      dy: 0,
-      active: false,
-    };
-  };
-
-  const onDragMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const st = dragRef.current;
-    const root = rootRef.current;
-    if (!st || !root) return;
-    const dy = e.clientY - st.startY;
-    const dx = e.clientX - st.startX;
-    if (!st.active) {
-      if (dy <= 10 || dy <= Math.abs(dx) * 1.25) return;
-      st.active = true;
-      draggedRef.current = true;
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // 忽略非活动指针捕获
-      }
-    }
-    st.dy = Math.max(0, dy);
-    root.style.transition = '';
-    root.style.transform = `translate3d(0, ${st.dy}px, 0) scale(${1 - Math.min(st.dy / 2200, 0.06)})`;
-    root.style.borderRadius = `${Math.min(st.dy * 0.2, 28)}px`;
-  };
-
-  const onDragEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const st = dragRef.current;
-    dragRef.current = null;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        // 忽略已释放指针
-      }
-    }
-    if (!st || !st.active) {
-      draggedRef.current = false;
-      return;
-    }
-    const root = rootRef.current;
-    if (!root) return;
-    const velocity = st.dy / Math.max(1, performance.now() - st.startT);
-    if (st.dy > 96 || velocity > 0.55) {
-      dragDismissYRef.current = st.dy;
-      root.style.transition = '';
-      root.style.transform = '';
-      root.style.borderRadius = '';
-      draggedRef.current = false;
-      app.setImmersive(false);
-      return;
-    }
-    root.style.transition =
-      'transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.34s cubic-bezier(0.22, 1, 0.36, 1)';
-    root.style.transform = 'translate3d(0, 0, 0) scale(1)';
-    root.style.borderRadius = '0';
-    dragResetTimerRef.current = window.setTimeout(() => {
-      dragResetTimerRef.current = null;
-      root.style.transition = '';
-      root.style.transform = '';
-      root.style.borderRadius = '';
-      draggedRef.current = false;
-    }, 360);
-  };
+  const drag = useSheetDragDismiss({
+    targetRef: rootRef,
+    dismissYRef: dragDismissYRef,
+    enabled: open,
+    onDismiss: closeImmersive,
+    canStart: canStartSheetDrag,
+    activationThreshold: 10,
+    verticalRatio: 1.25,
+    distanceThreshold: 96,
+    velocityThreshold: 0.55,
+    scaleDivisor: 2200,
+    maxScaleDrop: 0.06,
+    radiusFactor: 0.2,
+    maxRadius: 28,
+    snapBackMs: 340,
+    trackDraggingState: false,
+  });
 
   if (!track || !mounted) return null;
 
-  const resolved = app.payload?.resolvedTrack ?? track;
+  const resolved = payload?.resolvedTrack ?? track;
   const cover = resolved.coverUrl ?? track.coverUrl;
-  const liked = app.liked.has(resolved.id);
-  const hasTranslation = Boolean(app.lyric?.hasTranslation);
-  const restMs = Math.max(0, app.durationMs - app.currentTimeMs);
-  const upcoming = Math.max(0, app.queue.items.length - (app.queue.currentIndex ?? -1) - 1);
-  const lines = app.lyric?.lines ?? [];
-  let previewIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startMs <= app.currentTimeMs) previewIdx = i;
-    else break;
-  }
-  const previewLine = previewIdx >= 0 ? lines[previewIdx] : null;
-  const previewSub = previewLine?.translation ?? (previewIdx >= 0 ? (lines[previewIdx + 1]?.text ?? null) : null);
+  const isLiked = liked.has(resolved.id);
+  const hasTranslation = Boolean(lyric?.hasTranslation);
+  const upcoming = Math.max(0, queue.items.length - (queue.currentIndex ?? -1) - 1);
+  const lines = lyric?.lines ?? EMPTY_LINES;
 
   const handleStageTap = () => {
-    if (draggedRef.current) {
-      draggedRef.current = false;
-      return;
-    }
+    if (drag.consumeDragged()) return;
     setSub('lyrics');
   };
 
@@ -250,14 +326,13 @@ export function MobileImmersive({ open }: { open: boolean }) {
   };
 
   const seekbar = (
-    <SquigglySeekbar
-      progressMs={app.currentTimeMs}
-      durationMs={app.durationMs}
-      playing={app.isPlaying && open}
-      reducedMotion={app.reducedMotion}
-      variant={app.seekbarStyle}
+    <MobileSeekbar
+      active={open}
+      playing={isPlaying && open}
+      reducedMotion={reducedMotion}
+      variant={seekbarStyle}
       seed={resolved.id}
-      onSeek={app.seekTo}
+      onSeek={seekTo}
     />
   );
 
@@ -265,11 +340,11 @@ export function MobileImmersive({ open }: { open: boolean }) {
     <button
       type="button"
       className="m-play main"
-      aria-label={app.isPlaying ? '暂停' : '播放'}
-      onClick={app.togglePlay}
+      aria-label={isPlaying ? '暂停' : '播放'}
+      onClick={togglePlay}
     >
       <MorphToggleIcon
-        active={app.isPlaying}
+        active={isPlaying}
         activeIcon={<Pause size={34} fill="currentColor" />}
         inactiveIcon={<Play size={34} fill="currentColor" className="m-play-glyph" />}
       />
@@ -281,20 +356,23 @@ export function MobileImmersive({ open }: { open: boolean }) {
       ref={rootRef}
       className={`m-imm${open ? ' open' : ''}`}
       aria-hidden={!open}
-      onPointerDown={onDragStart}
-      onPointerMove={onDragMove}
-      onPointerUp={onDragEnd}
-      onPointerCancel={onDragEnd}
+      {...drag.handlers}
     >
-      <FluidCoverCanvas coverUrl={cover} seed={track.id} reducedMotion={app.reducedMotion || !open} />
+      <FluidCoverCanvas
+        coverUrl={cover}
+        seed={track.id}
+        reducedMotion={reducedMotion}
+        playing={isPlaying}
+        paused={morphing || !open}
+      />
 
       <header className="m-imm-top">
-        <button type="button" className="m-imm-btn" aria-label="收起" onClick={() => app.setImmersive(false)}>
+        <button type="button" className="m-imm-btn" aria-label="收起" onClick={closeImmersive}>
           <ChevronDown size={22} />
         </button>
         {sub !== 'cover' ? (
-          <button type="button" className="m-compact min0" onClick={() => setSub('cover')}>
-            <Cover url={cover} className="m-compact-cover" iconSize={13} />
+          <button type="button" className="m-compact min0" onClick={returnToCover}>
+            <Cover url={cover} className="m-compact-cover" iconSize={13} loading="eager" />
             <span className="min0 m-compact-text">
               <span className="m-compact-title ellipsis">{track.title}</span>
               <span className="m-compact-sub ellipsis">{artistNames(resolved)}</span>
@@ -329,20 +407,17 @@ export function MobileImmersive({ open }: { open: boolean }) {
               onClick={handleStageTap}
               onKeyDown={handleStageKey}
             >
-              <div className={`m-cover-wrap${app.isPlaying ? ' playing' : ''}`}>
+              <div className={`m-cover-wrap${isPlaying ? ' playing' : ''}`}>
                 <AlbumCoverStage
                   url={cover}
-                  style={app.coverStyle}
-                  playing={app.isPlaying && open}
-                  reducedMotion={app.reducedMotion}
+                  style={coverStyle}
+                  playing={isPlaying && open}
+                  reducedMotion={reducedMotion}
                   iconSize={46}
                   className="m-cover-stage"
                 />
               </div>
-              <div className="m-lyric-preview">
-                <span className="m-lyric-preview-line ellipsis">{previewLine?.text ?? ''}</span>
-                <span className="m-lyric-preview-sub ellipsis">{previewSub ?? ''}</span>
-              </div>
+              <MobileLyricPreview active={open} lines={lines} />
             </div>
 
             <div className="m-meta-row">
@@ -354,16 +429,16 @@ export function MobileImmersive({ open }: { open: boolean }) {
                 <button
                   type="button"
                   className="m-meta-btn"
-                  aria-label={liked ? '取消喜欢' : '喜欢'}
-                  onClick={() => app.toggleLike(resolved)}
+                  aria-label={isLiked ? '取消喜欢' : '喜欢'}
+                  onClick={() => toggleLike(resolved)}
                 >
-                  <Heart size={20} className={liked ? 'liked' : ''} />
+                  <Heart size={20} className={isLiked ? 'liked' : ''} />
                 </button>
                 <button
                   type="button"
                   className="m-meta-btn"
                   aria-label="换源"
-                  onClick={() => app.openDialog('fallback')}
+                  onClick={() => openDialog('fallback')}
                 >
                   <ArrowLeftRight size={18} />
                 </button>
@@ -373,16 +448,16 @@ export function MobileImmersive({ open }: { open: boolean }) {
             <div className="m-progress">
               {seekbar}
               <div className="m-times-bar tnum">
-                <span>{formatTime(app.currentTimeMs)}</span>
+                <MobileElapsedTime />
                 <QualityMenu
-                  value={app.settings.preferredQuality}
-                  actual={app.payload?.quality}
+                  value={settings.preferredQuality}
+                  actual={payload?.quality}
                   tone="dark"
-                  reducedMotion={app.reducedMotion}
-                  onSelect={(q) => app.patchSettings({ preferredQuality: q })}
+                  reducedMotion={reducedMotion}
+                  onSelect={handleSelectQuality}
                   buttonClassName="m-qual-pill"
                 />
-                <span>-{formatTime(restMs)}</span>
+                <MobileRemainingTime />
               </div>
             </div>
 
@@ -390,23 +465,23 @@ export function MobileImmersive({ open }: { open: boolean }) {
               <button
                 type="button"
                 className="m-play sub"
-                aria-label={`播放模式：${PLAYBACK_MODE_LABEL[app.playbackMode]}`}
-                title={PLAYBACK_MODE_LABEL[app.playbackMode]}
-                onClick={app.cyclePlaybackMode}
+                aria-label={`播放模式：${PLAYBACK_MODE_LABEL[playbackMode]}`}
+                title={PLAYBACK_MODE_LABEL[playbackMode]}
+                onClick={cyclePlaybackMode}
               >
-                <PlaybackModeIcon mode={app.playbackMode} size={19} />
+                <PlaybackModeIcon mode={playbackMode} size={19} />
               </button>
-              <button type="button" className="m-play" aria-label="上一首" onClick={app.prev}>
+              <button type="button" className="m-play" aria-label="上一首" onClick={prev}>
                 <SkipBack size={25} fill="currentColor" />
               </button>
               {mainPlay}
-              <button type="button" className="m-play" aria-label="下一首" onClick={app.next}>
+              <button type="button" className="m-play" aria-label="下一首" onClick={next}>
                 <SkipForward size={25} fill="currentColor" />
               </button>
               <CoverStyleMenu
-                value={app.coverStyle}
-                reducedMotion={app.reducedMotion}
-                onSelect={app.setCoverStyle}
+                value={coverStyle}
+                reducedMotion={reducedMotion}
+                onSelect={setCoverStyle}
                 buttonClassName="m-play sub"
               />
             </div>
@@ -416,31 +491,42 @@ export function MobileImmersive({ open }: { open: boolean }) {
         {sub === 'lyrics' && (
           <div className="m-lyrics-view">
             <div className="m-lyrics-wrap min0">
-              <DepthLyricsView
-                lyric={app.lyric}
-                loading={app.lyricLoading}
-                currentTimeMs={app.currentTimeMs}
-                showTranslation={showTranslation}
-                reducedMotion={app.reducedMotion}
-                onSeek={app.seekTo}
-                tapToToggle
-                onTapStage={() => setSub('cover')}
-              />
+              {open ? (
+                <MobileLyricsLive
+                  lyric={lyric}
+                  loading={lyricLoading}
+                  showTranslation={showTranslation}
+                  reducedMotion={reducedMotion}
+                  onSeek={seekTo}
+                  onTapStage={returnToCover}
+                />
+              ) : (
+                <DepthLyricsView
+                  lyric={lyric}
+                  loading={lyricLoading}
+                  currentTimeMs={playbackClock.getTime()}
+                  showTranslation={showTranslation}
+                  reducedMotion={reducedMotion}
+                  onSeek={seekTo}
+                  tapToToggle
+                  onTapStage={returnToCover}
+                />
+              )}
             </div>
             <div className="m-lyrics-foot">
               <div className="m-progress">
                 {seekbar}
                 <div className="m-times tnum">
-                  <span>{formatTime(app.currentTimeMs)}</span>
-                  <span>-{formatTime(restMs)}</span>
+                  <MobileElapsedTime />
+                  <MobileRemainingTime />
                 </div>
               </div>
               <div className="m-ctrls sm">
-                <button type="button" className="m-play" aria-label="上一首" onClick={app.prev}>
+                <button type="button" className="m-play" aria-label="上一首" onClick={prev}>
                   <SkipBack size={24} fill="currentColor" />
                 </button>
                 {mainPlay}
-                <button type="button" className="m-play" aria-label="下一首" onClick={app.next}>
+                <button type="button" className="m-play" aria-label="下一首" onClick={next}>
                   <SkipForward size={24} fill="currentColor" />
                 </button>
               </div>
@@ -459,22 +545,23 @@ export function MobileImmersive({ open }: { open: boolean }) {
                 <button
                   type="button"
                   className="m-imm-btn"
-                  aria-label={`播放模式：${PLAYBACK_MODE_LABEL[app.playbackMode]}`}
-                  title={PLAYBACK_MODE_LABEL[app.playbackMode]}
-                  onClick={app.cyclePlaybackMode}
+                  aria-label={`播放模式：${PLAYBACK_MODE_LABEL[playbackMode]}`}
+                  title={PLAYBACK_MODE_LABEL[playbackMode]}
+                  onClick={cyclePlaybackMode}
                 >
-                  <PlaybackModeIcon mode={app.playbackMode} size={17} />
+                  <PlaybackModeIcon mode={playbackMode} size={17} />
                 </button>
               </div>
             </div>
             <div className="m-queue-list scroll">
-              {app.queue.items.length ? (
+              {queue.items.length ? (
                 <QueueList
-                  queue={app.queue}
-                  isPlaying={app.isPlaying}
-                  onPlay={app.playQueueIndex}
-                  onRemove={app.removeQueueItem}
-                  onReorder={app.reorderQueueItems}
+                  queue={queue}
+                  isPlaying={isPlaying}
+                  tone="dark"
+                  onPlay={playQueueIndex}
+                  onRemove={removeQueueItem}
+                  onReorder={reorderQueueItems}
                 />
               ) : (
                 <p className="qd-empty">队列是空的</p>
@@ -483,8 +570,8 @@ export function MobileImmersive({ open }: { open: boolean }) {
             <div className="m-progress m-queue-progress">
               {seekbar}
               <div className="m-times tnum">
-                <span>{formatTime(app.currentTimeMs)}</span>
-                <span>-{formatTime(restMs)}</span>
+                <MobileElapsedTime />
+                <MobileRemainingTime />
               </div>
             </div>
           </div>
@@ -510,16 +597,7 @@ export function MobileImmersive({ open }: { open: boolean }) {
         >
           <ListMusic size={19} />
         </button>
-        <button
-          type="button"
-          className={`m-imm-foot-btn${app.commentsTrack?.id === resolved.id ? ' on' : ''}`}
-          aria-label="查看评论"
-          title="查看评论"
-          aria-pressed={app.commentsTrack?.id === resolved.id}
-          onClick={() => app.openComments(resolved)}
-        >
-          <MessageSquare size={19} />
-        </button>
+        <MobileCommentButton track={resolved} onOpen={openComments} />
       </footer>
     </div>
   );

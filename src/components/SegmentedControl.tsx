@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { memo, type CSSProperties, type ReactElement } from 'react';
 
 export interface SegmentOption<T extends string> {
   key: T;
@@ -13,7 +13,7 @@ interface Props<T extends string> {
   className?: string;
 }
 
-export function SegmentedControl<T extends string>({
+function SegmentedControlInner<T extends string>({
   options,
   value,
   onChange,
@@ -30,7 +30,12 @@ export function SegmentedControl<T extends string>({
   } as CSSProperties;
 
   return (
-    <div className={`seg${className ? ` ${className}` : ''}`} role="tablist" aria-label={ariaLabel} style={style}>
+    <div
+      className={`seg${className ? ` ${className}` : ''}`}
+      role="tablist"
+      aria-label={ariaLabel}
+      style={style}
+    >
       <span className="seg-thumb" aria-hidden="true" />
       {options.map((opt) => (
         <button
@@ -47,3 +52,7 @@ export function SegmentedControl<T extends string>({
     </div>
   );
 }
+
+export const SegmentedControl = memo(SegmentedControlInner) as <T extends string>(
+  props: Props<T>,
+) => ReactElement;

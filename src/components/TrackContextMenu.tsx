@@ -1,25 +1,36 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Heart, ListPlus, MessageSquare, Play } from 'lucide-react';
-import { useApp } from '../state/store';
+import {
+  useOverlay,
+  usePlaybackActions,
+  usePlaybackState,
+  useUIActions,
+  type TrackMenuState,
+} from '../state/store';
+import { fetchFirstCommentPage, getCachedCommentCount } from '../services/commentsCache';
 import { formatCount } from '../utils/format';
-import { fetchFirstCommentPage, getCachedCommentCount } from './CommentsDrawer';
 import { Cover } from './Cover';
 
 export function TrackContextMenu() {
-  const app = useApp();
-  const menu = app.trackMenu;
+  const { trackMenu } = useOverlay();
+  if (!trackMenu) return null;
+  return <TrackContextMenuInner menu={trackMenu} />;
+}
+
+function TrackContextMenuInner({ menu }: { menu: TrackMenuState }) {
+  const { closeTrackMenu, openComments } = useUIActions();
+  const { liked: likedMap } = usePlaybackState();
+  const { playTrack, enqueueNextTrack, toggleLike } = usePlaybackActions();
+
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [commentCount, setCommentCount] = useState<number | null>(null);
 
-  const trackPlatform = menu?.track.platform;
-  const trackRawId = menu?.track.rawId;
+  const { track } = menu;
+  const trackPlatform = track.platform;
+  const trackRawId = track.rawId;
 
   useEffect(() => {
-    if (!trackPlatform || !trackRawId) {
-      setCommentCount(null);
-      return;
-    }
     const cached = getCachedCommentCount(trackPlatform, trackRawId);
     setCommentCount(cached);
     if (cached !== null) return;
@@ -37,7 +48,7 @@ export function TrackContextMenu() {
 
   useLayoutEffect(() => {
     const el = menuRef.current;
-    if (!menu || !el) return;
+    if (!el) return;
     const pad = 10;
     const w = el.offsetWidth;
     const h = el.offsetHeight;
@@ -46,10 +57,7 @@ export function TrackContextMenu() {
     setPos({ x, y });
   }, [menu, commentCount]);
 
-  const closeTrackMenu = app.closeTrackMenu;
-
   useEffect(() => {
-    if (!menu) return;
     const onPointerDown = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         closeTrackMenu();
@@ -80,12 +88,9 @@ export function TrackContextMenu() {
       window.removeEventListener('scroll', onDismiss, true);
       window.removeEventListener('resize', onDismiss);
     };
-  }, [menu, closeTrackMenu]);
+  }, [closeTrackMenu]);
 
-  if (!menu) return null;
-
-  const { track } = menu;
-  const liked = app.liked.has(track.id);
+  const liked = likedMap.has(track.id);
 
   return (
     <div
@@ -110,8 +115,8 @@ export function TrackContextMenu() {
         className="track-ctx-item"
         onClick={() => {
           if (menu.onPlay) menu.onPlay();
-          else app.playTrack(track);
-          app.closeTrackMenu();
+          else playTrack(track);
+          closeTrackMenu();
         }}
       >
         <Play size={15} />
@@ -122,8 +127,8 @@ export function TrackContextMenu() {
         role="menuitem"
         className="track-ctx-item"
         onClick={() => {
-          app.enqueueNextTrack(track);
-          app.closeTrackMenu();
+          enqueueNextTrack(track);
+          closeTrackMenu();
         }}
       >
         <ListPlus size={15} />
@@ -133,7 +138,7 @@ export function TrackContextMenu() {
         type="button"
         role="menuitem"
         className="track-ctx-item"
-        onClick={() => app.openComments(track)}
+        onClick={() => openComments(track)}
       >
         <MessageSquare size={15} />
         <span>
@@ -148,8 +153,8 @@ export function TrackContextMenu() {
         role="menuitem"
         className={`track-ctx-item${liked ? ' liked' : ''}`}
         onClick={() => {
-          app.toggleLike(track);
-          app.closeTrackMenu();
+          toggleLike(track);
+          closeTrackMenu();
         }}
       >
         <Heart size={15} fill={liked ? 'currentColor' : 'none'} className={liked ? 'liked' : ''} />

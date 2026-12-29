@@ -1,9 +1,10 @@
+import { memo } from 'react';
 import { Play } from 'lucide-react';
 import type { Playlist } from '../types/music';
 import { Cover, PlatformDot } from './Cover';
 import { formatCount } from '../utils/format';
 
-export function PlaylistCard({
+export const PlaylistCard = memo(function PlaylistCard({
   playlist,
   onOpen,
   showMeta = false,
@@ -35,4 +36,4 @@ export function PlaylistCard({
       )}
     </button>
   );
-}
+});

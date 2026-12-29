@@ -1,4 +1,6 @@
-export function HomeSkeleton() {
+import { memo } from 'react';
+
+export const HomeSkeleton = memo(function HomeSkeleton() {
   return (
     <div className="skel-stage" aria-busy="true" aria-label="加载首页内容">
       <div className="skel skel-hero">
@@ -46,9 +48,9 @@ export function HomeSkeleton() {
       </section>
     </div>
   );
-}
+});
 
-export function MobileHomeSkeleton() {
+export const MobileHomeSkeleton = memo(function MobileHomeSkeleton() {
   return (
     <div className="skel-stage" aria-busy="true" aria-label="加载首页内容">
       <div className="skel skel-m-hero" />
@@ -80,9 +82,9 @@ export function MobileHomeSkeleton() {
       </section>
     </div>
   );
-}
+});
 
-export function PlaylistGridSkeleton({ count = 10 }: { count?: number }) {
+export const PlaylistGridSkeleton = memo(function PlaylistGridSkeleton({ count = 10 }: { count?: number }) {
   return (
     <div className="pl-grid skel-stage" aria-busy="true" aria-label="加载列表">
       {Array.from({ length: count }, (_, i) => (
@@ -94,9 +96,9 @@ export function PlaylistGridSkeleton({ count = 10 }: { count?: number }) {
       ))}
     </div>
   );
-}
+});
 
-export function TrackListSkeleton({ count = 8 }: { count?: number }) {
+export const TrackListSkeleton = memo(function TrackListSkeleton({ count = 8 }: { count?: number }) {
   return (
     <div className="track-list skel-stage" aria-busy="true" aria-label="加载歌曲列表">
       {Array.from({ length: count }, (_, i) => (
@@ -112,9 +114,9 @@ export function TrackListSkeleton({ count = 8 }: { count?: number }) {
       ))}
     </div>
   );
-}
+});
 
-export function PlaylistSkeleton() {
+export const PlaylistSkeleton = memo(function PlaylistSkeleton() {
   return (
     <div className="skel-stage" aria-busy="true" aria-label="加载歌单">
       <header className="pl-head">
@@ -129,9 +131,9 @@ export function PlaylistSkeleton() {
       <TrackListSkeleton count={8} />
     </div>
   );
-}
+});
 
-export function SidebarPlaylistsSkeleton({ count = 5 }: { count?: number }) {
+export const SidebarPlaylistsSkeleton = memo(function SidebarPlaylistsSkeleton({ count = 5 }: { count?: number }) {
   return (
     <div className="side-list skel-stage" aria-busy="true" aria-label="加载歌单">
       {Array.from({ length: count }, (_, i) => (
@@ -142,9 +144,9 @@ export function SidebarPlaylistsSkeleton({ count = 5 }: { count?: number }) {
       ))}
     </div>
   );
-}
+});
 
-export function FallbackSkeleton({ count = 4 }: { count?: number }) {
+export const FallbackSkeleton = memo(function FallbackSkeleton({ count = 4 }: { count?: number }) {
   return (
     <div className="fb-list skel-stage" aria-busy="true" aria-label="查找可用音源">
       {Array.from({ length: count }, (_, i) => (
@@ -159,11 +161,11 @@ export function FallbackSkeleton({ count = 4 }: { count?: number }) {
       ))}
     </div>
   );
-}
+});
 
 const LYRIC_BAR_WIDTHS = ['58%', '44%', '74%', '62%', '48%', '66%'];
 
-export function LyricsSkeleton() {
+export const LyricsSkeleton = memo(function LyricsSkeleton() {
   return (
     <div className="lyrics-scroll" aria-busy="true" aria-label="歌词加载中">
       <div className="lyrics-inner lyrics-skel">
@@ -177,4 +179,4 @@ export function LyricsSkeleton() {
       </div>
     </div>
   );
-}
+});

@@ -1,6 +1,7 @@
+import { memo } from 'react';
 import { Heart, ListPlus, MessageSquare } from 'lucide-react';
 import type { Track } from '../types/music';
-import { useApp } from '../state/store';
+import { useUIActions } from '../state/store';
 import { Cover, PlatformDot } from './Cover';
 import { artistNames, formatTime } from '../utils/format';
 
@@ -14,14 +15,22 @@ interface Props {
   onLike: (track: Track) => void;
 }
 
-export function TrackRow({ track, index, active, liked, onPlay, onNext, onLike }: Props) {
-  const app = useApp();
+export const TrackRow = memo(function TrackRow({
+  track,
+  index,
+  active,
+  liked,
+  onPlay,
+  onNext,
+  onLike,
+}: Props) {
+  const { openTrackMenu, openComments } = useUIActions();
   return (
     <li
       className={`track-row${active ? ' active' : ''}`}
       onContextMenu={(e) => {
         e.preventDefault();
-        app.openTrackMenu(track, e.clientX, e.clientY, () => onPlay(track));
+        openTrackMenu(track, e.clientX, e.clientY, () => onPlay(track));
       }}
     >
       <span className="track-idx tnum">{index}</span>
@@ -59,11 +68,11 @@ export function TrackRow({ track, index, active, liked, onPlay, onNext, onLike }
           className="icon-btn sm"
           aria-label="查看评论"
           title="查看评论"
-          onClick={() => app.openComments(track)}
+          onClick={() => openComments(track)}
         >
           <MessageSquare size={15} />
         </button>
       </div>
     </li>
   );
-}
+});
