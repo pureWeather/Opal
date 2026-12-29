@@ -11,7 +11,7 @@ use parking_lot::RwLock;
 use provider_core::{
     AudioQuality, AuthAccount, CommentPage, CommentSort, HomeFeed, LyricDocument, MusicProvider,
     Platform, Playlist, ProviderError, ProviderSession, QrLoginSession, QrLoginStatus, SearchResult,
-    StreamInfo, Track,
+    StreamInfo, Track, util::check_http_status,
 };
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -35,14 +35,21 @@ pub struct QqMusicProvider {
 impl QqMusicProvider {
     pub fn new() -> Result<Self, ProviderError> {
         let client = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .pool_idle_timeout(Duration::from_secs(60))
             .build()
             .map_err(|_| ProviderError::Network)?;
-        Ok(Self {
+        Ok(Self::with_client(client))
+    }
+
+    pub fn with_client(client: Client) -> Self {
+        Self {
             client,
             next_request: Mutex::new(Instant::now()),
             session: RwLock::default(),
             song_id_cache: RwLock::new(HashMap::new()),
-        })
+        }
     }
 
     pub async fn client(&self) -> &Client {
@@ -154,13 +161,35 @@ fn decode_base64(input: &str) -> Option<String> {
 }
 
 fn unescape_entities(text: &str) -> String {
-    text.replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
+    if !text.contains('&') {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp..];
+        let matched = [
+            ("&#39;", "'"),
+            ("&apos;", "'"),
+            ("&quot;", "\""),
+            ("&lt;", "<"),
+            ("&gt;", ">"),
+            ("&nbsp;", " "),
+            ("&amp;", "&"),
+        ]
+        .into_iter()
+        .find(|(entity, _)| after.starts_with(entity));
+        if let Some((entity, replacement)) = matched {
+            out.push_str(replacement);
+            rest = &after[entity.len()..];
+        } else {
+            out.push('&');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[async_trait]
@@ -198,11 +227,7 @@ impl MusicProvider for QqMusicProvider {
             .send()
             .await
             .map_err(|_| ProviderError::Network)?;
-        match response.status().as_u16() {
-            429 => return Err(ProviderError::RateLimited),
-            status if !(200..300).contains(&status) => return Err(ProviderError::Network),
-            _ => {}
-        }
+        check_http_status(response.status().as_u16())?;
         let qrsig = rpc::set_cookie_pairs(response.headers())
             .into_iter()
             .find_map(|(name, value)| (name == "qrsig" && !value.is_empty()).then_some(value))
@@ -249,11 +274,7 @@ impl MusicProvider for QqMusicProvider {
             .send()
             .await
             .map_err(|_| ProviderError::Network)?;
-        match response.status().as_u16() {
-            429 => return Err(ProviderError::RateLimited),
-            status if !(200..300).contains(&status) => return Err(ProviderError::Network),
-            _ => {}
-        }
+        check_http_status(response.status().as_u16())?;
         let text = response.text().await.map_err(|_| ProviderError::Network)?;
         let callback = rpc::parse_ptui_cb(&text).ok_or(ProviderError::Parse)?;
         match callback.code.as_str() {
@@ -264,7 +285,7 @@ impl MusicProvider for QqMusicProvider {
             "65" | "68" => Ok(QrLoginStatus::Expired),
             "0" => {
                 let authorize_url = callback.url.ok_or(ProviderError::Parse)?;
-                let cookie = rpc::exchange_qq_qr_cookies(&authorize_url).await?;
+                let cookie = rpc::exchange_qq_qr_cookies(&self.client, &authorize_url).await?;
                 let account = self.login_with_cookie(&cookie).await?;
                 Ok(QrLoginStatus::Confirmed(account))
             }
@@ -580,11 +601,42 @@ impl MusicProvider for QqMusicProvider {
         })
     }
 
+    async fn search_tracks(
+        &self,
+        keyword: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Track>, ProviderError> {
+        let cookie = self.optional_cookie();
+        let limit = limit.max(1);
+        let page_num = (offset / limit) as i64 + 1;
+        let response = self
+            .call(
+                &cookie,
+                &[(
+                    "req_0",
+                    "music.search.SearchCgiService",
+                    "DoSearchForQQMusicDesktop",
+                    json!({
+                        "query": keyword,
+                        "num_per_page": limit,
+                        "page_num": page_num,
+                        "search_type": 0,
+                        "grp": 1
+                    }),
+                )],
+            )
+            .await?;
+        Ok(rpc::response_data(&response, "req_0")
+            .map(|data| parse::collect_tracks(data.get("body").unwrap_or(data)))
+            .unwrap_or_default())
+    }
+
     async fn lyrics(&self, raw_id: &str) -> Result<LyricDocument, ProviderError> {
         let cookie = self.optional_cookie();
         let url = format!(
             "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid={}&format=json&nobase64=0",
-            urlencoding::encode(raw_id)
+            rpc::encode_component(raw_id)
         );
         let client = self.client().await;
         let mut request = client
@@ -595,13 +647,9 @@ impl MusicProvider for QqMusicProvider {
             request = request.header("Cookie", cookie);
         }
         let response = request.send().await.map_err(|_| ProviderError::Network)?;
-        match response.status().as_u16() {
-            429 => return Err(ProviderError::RateLimited),
-            status if !(200..300).contains(&status) => return Err(ProviderError::Network),
-            _ => {}
-        }
-        let text = response.text().await.map_err(|_| ProviderError::Network)?;
-        let value: Value = serde_json::from_str(&text).map_err(|_| ProviderError::Parse)?;
+        check_http_status(response.status().as_u16())?;
+        let bytes = response.bytes().await.map_err(|_| ProviderError::Network)?;
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| ProviderError::Parse)?;
         let lyric_raw = value.get("lyric").and_then(Value::as_str).unwrap_or("");
         let lyric_text = decode_base64(lyric_raw).unwrap_or_else(|| lyric_raw.to_string());
         if lyric_text.trim().is_empty() {

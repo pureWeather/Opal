@@ -12,6 +12,7 @@ use provider_core::{
     Platform, Playlist, ProviderError, ProviderSession, QrLoginSession, QrLoginStatus, SearchResult,
     StreamInfo, Track,
     lyrics::{merge_credits, merge_translation, parse_lrc, parse_yrc},
+    util::check_http_status,
 };
 use qrcode::QrCode;
 use reqwest::{Client, Response, header};
@@ -34,16 +35,6 @@ pub struct NeteaseProvider {
     client: Client,
     next_request: Mutex<Instant>,
     session: RwLock<ProviderSession>,
-}
-
-impl Default for NeteaseProvider {
-    fn default() -> Self {
-        Self {
-            client: Client::new(),
-            next_request: Mutex::new(Instant::now()),
-            session: RwLock::default(),
-        }
-    }
 }
 
 fn is_logged_in(cookie: &str) -> bool {
@@ -115,13 +106,20 @@ fn qr_image_data_url(content: &str) -> Result<String, ProviderError> {
 impl NeteaseProvider {
     pub fn new() -> Result<Self, ProviderError> {
         let client = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .pool_idle_timeout(Duration::from_secs(60))
             .build()
             .map_err(|_| ProviderError::Network)?;
-        Ok(Self {
+        Ok(Self::with_client(client))
+    }
+
+    pub fn with_client(client: Client) -> Self {
+        Self {
             client,
             next_request: Mutex::new(Instant::now()),
             session: RwLock::default(),
-        })
+        }
     }
 
     pub async fn client(&self) -> &Client {
@@ -164,11 +162,8 @@ impl NeteaseProvider {
             .send()
             .await
             .map_err(|_| ProviderError::Network)?;
-        match response.status().as_u16() {
-            200..=299 => Ok(response),
-            429 => Err(ProviderError::RateLimited),
-            _ => Err(ProviderError::Network),
-        }
+        check_http_status(response.status().as_u16())?;
+        Ok(response)
     }
 
     async fn weapi(&self, path: &str, payload: Value) -> Result<Value, ProviderError> {
@@ -226,11 +221,8 @@ impl NeteaseProvider {
             .send()
             .await
             .map_err(|_| ProviderError::Network)?;
-        match response.status().as_u16() {
-            200..=299 => Ok(response),
-            429 => Err(ProviderError::RateLimited),
-            _ => Err(ProviderError::Network),
-        }
+        check_http_status(response.status().as_u16())?;
+        Ok(response)
     }
 
     async fn fetch_account(&self, cookie: &str) -> Result<AuthAccount, ProviderError> {
@@ -249,25 +241,90 @@ impl NeteaseProvider {
         parse::account(&value).ok_or(ProviderError::InvalidCookie)
     }
 
-    async fn collect(&self, path: &str, payload: Value, keys: &[&str]) -> Vec<Value> {
-        match self.weapi(path, payload).await {
-            Ok(value) => parse::array_at(&value, keys),
-            Err(_) => Vec::new(),
-        }
+    async fn collect(&self, path: &str, payload: Value, keys: &[&str]) -> Option<Value> {
+        let value = self.weapi(path, payload).await.ok()?;
+        (!parse::array_at(&value, keys).is_empty()).then_some(value)
+    }
+
+    async fn search_songs(
+        &self,
+        query: &str,
+        limit: usize,
+        offset: usize,
+        cookie: &str,
+    ) -> Result<(Vec<Track>, u64), ProviderError> {
+        let song_resp = self
+            .post_form(
+                &format!(
+                    "{BASE}/api/cloudsearch/pc?s={query}&type=1&limit={limit}&offset={offset}&total=true"
+                ),
+                String::new(),
+                cookie,
+            )
+            .await?;
+        let value: Value = song_resp.json().await.map_err(|_| ProviderError::Parse)?;
+        check_code(&value)?;
+        let result = value.get("result").unwrap_or(&Value::Null);
+        let tracks = parse::tracks(parse::array_at(result, &["songs"]));
+        let total = parse::count_at(result, &["songCount"]);
+        Ok((tracks, total))
+    }
+
+    async fn search_playlists(&self, query: &str, cookie: &str) -> Result<Vec<Playlist>, ProviderError> {
+        let pl_resp = self
+            .post_form(
+                &format!(
+                    "{BASE}/api/cloudsearch/pc?s={query}&type=1000&limit=12&offset=0&total=true"
+                ),
+                String::new(),
+                cookie,
+            )
+            .await?;
+        let extra: Value = pl_resp.json().await.map_err(|_| ProviderError::Parse)?;
+        check_code(&extra)?;
+        Ok(parse::playlists(parse::array_at(
+            &extra,
+            &["result", "playlists"],
+        )))
     }
 
     async fn song_detail(&self, ids: &[String]) -> Result<Vec<Track>, ProviderError> {
         let mut tracks = Vec::with_capacity(ids.len());
-        for batch in ids.chunks(DETAIL_BATCH) {
+        let batches: Vec<_> = ids.chunks(DETAIL_BATCH).collect();
+        if batches.len() <= 1 {
+            for batch in batches {
+                let slots: Vec<Value> = batch.iter().map(|id| json!({ "id": id })).collect();
+                let slots = serde_json::to_string(&slots).map_err(|_| ProviderError::Parse)?;
+                let value = self
+                    .weapi(
+                        "/weapi/v3/song/detail",
+                        json!({ "c": slots, "ids": format!("[{}]", batch.join(",")) }),
+                    )
+                    .await?;
+                tracks.extend(parse::tracks(parse::array_at(&value, &["songs"])));
+            }
+            return Ok(tracks);
+        }
+        // 多批次时重叠网络 RTT（仍保留每客户端 350ms 发包间隔）。
+        let mut pending = Vec::with_capacity(batches.len());
+        for batch in batches {
             let slots: Vec<Value> = batch.iter().map(|id| json!({ "id": id })).collect();
             let slots = serde_json::to_string(&slots).map_err(|_| ProviderError::Parse)?;
-            let value = self
-                .weapi(
-                    "/weapi/v3/song/detail",
-                    json!({ "c": slots, "ids": format!("[{}]", batch.join(",")) }),
-                )
-                .await?;
-            tracks.extend(parse::tracks(&parse::array_at(&value, &["songs"])));
+            let ids_param = format!("[{}]", batch.join(","));
+            pending.push(self.weapi(
+                "/weapi/v3/song/detail",
+                json!({ "c": slots, "ids": ids_param }),
+            ));
+        }
+        let mut pending_iter = pending.into_iter();
+        let (first, second) = match (pending_iter.next(), pending_iter.next()) {
+            (Some(a), Some(b)) => tokio::join!(a, b),
+            _ => unreachable!(),
+        };
+        tracks.extend(parse::tracks(parse::array_at(&first?, &["songs"])));
+        tracks.extend(parse::tracks(parse::array_at(&second?, &["songs"])));
+        for fut in pending_iter {
+            tracks.extend(parse::tracks(parse::array_at(&fut.await?, &["songs"])));
         }
         Ok(tracks)
     }
@@ -371,40 +428,50 @@ impl MusicProvider for NeteaseProvider {
     }
 
     async fn home_feed(&self) -> Result<HomeFeed, ProviderError> {
-        let daily_tracks = if is_logged_in(&self.cookie()) {
-            let daily = self
-                .collect(
+        let logged_in = is_logged_in(&self.cookie());
+        let daily_fut = async {
+            if logged_in {
+                self.collect(
                     "/weapi/v3/discovery/recommend/songs",
                     json!({}),
                     &["data", "dailySongs"],
                 )
-                .await;
-            parse::tracks(&daily)
-        } else {
-            Vec::new()
+                .await
+            } else {
+                None
+            }
         };
+        let listen_fut = self.collect(
+            "/weapi/personalized/newsong",
+            json!({ "limit": 20 }),
+            &["result"],
+        );
+        let playlist_fut = self.collect(
+            "/weapi/personalized/playlist",
+            json!({ "limit": 12, "offset": 0, "total": true }),
+            &["result"],
+        );
+        let chart_fut = self.collect("/weapi/toplist", json!({}), &["list"]);
+        let (daily, listen, playlists, charts) =
+            tokio::join!(daily_fut, listen_fut, playlist_fut, chart_fut);
         Ok(HomeFeed {
             platform: Platform::Netease,
-            daily_tracks,
-            everyone_listening: parse::tracks(
-                &self
-                    .collect("/weapi/personalized/newsong", json!({ "limit": 20 }), &["result"])
-                    .await,
-            ),
-            recommended_playlists: parse::playlists(
-                &self
-                    .collect(
-                        "/weapi/personalized/playlist",
-                        json!({ "limit": 12, "offset": 0, "total": true }),
-                        &["result"],
-                    )
-                    .await,
-            ),
-            charts: parse::playlists(
-                &self
-                    .collect("/weapi/toplist", json!({}), &["list"])
-                    .await,
-            ),
+            daily_tracks: daily
+                .as_ref()
+                .map(|v| parse::tracks(parse::array_at(v, &["data", "dailySongs"])))
+                .unwrap_or_default(),
+            everyone_listening: listen
+                .as_ref()
+                .map(|v| parse::tracks(parse::array_at(v, &["result"])))
+                .unwrap_or_default(),
+            recommended_playlists: playlists
+                .as_ref()
+                .map(|v| parse::playlists(parse::array_at(v, &["result"])))
+                .unwrap_or_default(),
+            charts: charts
+                .as_ref()
+                .map(|v| parse::playlists(parse::array_at(v, &["list"])))
+                .unwrap_or_default(),
         })
     }
 
@@ -422,7 +489,7 @@ impl MusicProvider for NeteaseProvider {
                 json!({ "uid": uid, "limit": 100, "offset": 0, "includeVideo": true }),
             )
             .await?;
-        Ok(parse::playlists(&parse::array_at(&value, &["playlist"])))
+        Ok(parse::playlists(parse::array_at(&value, &["playlist"])))
     }
 
     async fn playlist_detail(
@@ -437,7 +504,7 @@ impl MusicProvider for NeteaseProvider {
             .await?;
         let node = value.get("playlist").ok_or(ProviderError::Parse)?;
         let playlist = parse::playlist(node).ok_or(ProviderError::Parse)?;
-        let mut tracks = parse::tracks(&parse::array_at(node, &["tracks"]));
+        let mut tracks = parse::tracks(parse::array_at(node, &["tracks"]));
         let ids: Vec<String> = parse::array_at(node, &["trackIds"])
             .iter()
             .filter_map(|item| parse::text(item, "id"))
@@ -467,41 +534,32 @@ impl MusicProvider for NeteaseProvider {
         offset: usize,
     ) -> Result<SearchResult, ProviderError> {
         let cookie = self.cookie();
-        let query = urlencoding::encode(keyword);
-        let song_resp = self
-            .post_form(
-                &format!("{BASE}/api/cloudsearch/pc?s={query}&type=1&limit={limit}&offset={offset}&total=true"),
-                String::new(),
-                &cookie,
-            )
-            .await?;
-        let value: Value = song_resp.json().await.map_err(|_| ProviderError::Parse)?;
-        check_code(&value)?;
-        let result = match value.get("result") {
-            Some(result) => result,
-            None => &Value::Null,
-        };
-        let tracks = parse::tracks(&parse::array_at(result, &["songs"]));
-        let total = parse::count_at(result, &["songCount"]);
-        let playlists = if offset == 0 {
-            let pl_resp = self
-                .post_form(
-                    &format!("{BASE}/api/cloudsearch/pc?s={query}&type=1000&limit=12&offset=0&total=true"),
-                    String::new(),
-                    &cookie,
-                )
-                .await?;
-            let extra: Value = pl_resp.json().await.map_err(|_| ProviderError::Parse)?;
-            check_code(&extra)?;
-            parse::playlists(&parse::array_at(&extra, &["result", "playlists"]))
+        let query = crypto::encode_component(keyword);
+        let ((tracks, total), playlists) = if offset == 0 {
+            let (songs_res, pl_res) = tokio::join!(
+                self.search_songs(&query, limit, offset, &cookie),
+                self.search_playlists(&query, &cookie),
+            );
+            (songs_res?, pl_res?)
         } else {
-            Vec::new()
+            (self.search_songs(&query, limit, offset, &cookie).await?, Vec::new())
         };
         Ok(SearchResult {
             has_more: total > (offset + tracks.len()) as u64,
             tracks,
             playlists,
         })
+    }
+
+    async fn search_tracks(
+        &self,
+        keyword: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Track>, ProviderError> {
+        let cookie = self.cookie();
+        let query = crypto::encode_component(keyword);
+        Ok(self.search_songs(&query, limit, offset, &cookie).await?.0)
     }
 
     async fn lyrics(&self, raw_id: &str) -> Result<LyricDocument, ProviderError> {

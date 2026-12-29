@@ -1,14 +1,11 @@
 use provider_core::{
     Album, Artist, CommentItem, CommentPage, Platform, Playlist, RepliedComment, Track,
+    util::https_url as core_https_url,
 };
 use serde_json::Value;
 
 fn https_url(url: String) -> String {
-    if let Some(rest) = url.strip_prefix("http://") {
-        format!("https://{rest}")
-    } else {
-        url
-    }
+    core_https_url(&url)
 }
 
 pub(crate) fn cover_url(album_mid: &str) -> Option<String> {

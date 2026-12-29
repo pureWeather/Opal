@@ -1,5 +1,7 @@
 //! 网易云 weapi / eapi 请求加密与 Cookie 辅助。
 
+use std::sync::LazyLock;
+
 use aes::Aes128;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use cipher::{Block, BlockEncrypt, KeyInit};
@@ -7,6 +9,8 @@ use cipher::{Block, BlockEncrypt, KeyInit};
 use cipher::BlockDecrypt;
 use md5::{Digest, Md5};
 use num_bigint::BigUint;
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
+use provider_core::util::{merge_cookies, parse_cookie_pairs};
 
 const PRESET_KEY: &[u8; 16] = b"0CoJUm6Qyw8W8jud";
 const IV: &[u8; 16] = b"0102030405060708";
@@ -16,19 +20,50 @@ const RSA_MODULUS: &str = "00e0b509f6259df8642dbc35662901477df22677ec152b5ff68ac
 const RSA_EXPONENT: &str = "010001";
 const SECRET_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
+// 与 application/x-www-form-urlencoded 字符集对齐（等同 urlencoding::encode 的安全字符集）。
+const FORM_ENCODE_SET: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'!')
+    .add(b'"')
+    .add(b'#')
+    .add(b'$')
+    .add(b'%')
+    .add(b'&')
+    .add(b'\'')
+    .add(b'(')
+    .add(b')')
+    .add(b'*')
+    .add(b'+')
+    .add(b',')
+    .add(b'/')
+    .add(b':')
+    .add(b';')
+    .add(b'<')
+    .add(b'=')
+    .add(b'>')
+    .add(b'?')
+    .add(b'@')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}');
+
+static RSA_KEY: LazyLock<(BigUint, BigUint)> = LazyLock::new(|| {
+    let modulus = BigUint::parse_bytes(RSA_MODULUS.as_bytes(), 16).expect("内置 RSA 模数有效");
+    let exponent = BigUint::parse_bytes(RSA_EXPONENT.as_bytes(), 16).expect("内置 RSA 指数有效");
+    (modulus, exponent)
+});
+
 pub fn md5_hex(bytes: &[u8]) -> String {
     hex::encode(Md5::digest(bytes))
 }
 
 fn cipher_for(key: &[u8; 16]) -> Aes128 {
     Aes128::new(Block::<Aes128>::from_slice(key))
-}
-
-fn pkcs7_pad(data: &[u8]) -> Vec<u8> {
-    let mut out = data.to_vec();
-    let pad = 16 - data.len() % 16;
-    out.resize(data.len() + pad, pad as u8);
-    out
 }
 
 #[cfg(test)]
@@ -44,19 +79,34 @@ fn pkcs7_unpad(mut data: Vec<u8>) -> Option<Vec<u8>> {
     Some(data)
 }
 
+fn fill_last_padded_block(tail: &[u8]) -> Block<Aes128> {
+    let pad = (16 - tail.len()) as u8;
+    let mut block = Block::<Aes128>::from([pad; 16]);
+    block[..tail.len()].copy_from_slice(tail);
+    block
+}
+
 pub fn aes_cbc_encrypt(key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Vec<u8> {
     let cipher = cipher_for(key);
     let mut prev = *iv;
-    let mut out = Vec::with_capacity(data.len() + 16);
-    for chunk in pkcs7_pad(data).chunks_exact(16) {
+    let full_blocks = data.len() / 16;
+    let mut out = Vec::with_capacity((full_blocks + 1) * 16);
+    let mut chunks = data.chunks_exact(16);
+    for chunk in &mut chunks {
         let mut block = Block::<Aes128>::default();
-        for (i, byte) in chunk.iter().enumerate() {
-            block[i] = byte ^ prev[i];
+        for (dst, (&byte, &p)) in block.iter_mut().zip(chunk.iter().zip(prev.iter())) {
+            *dst = byte ^ p;
         }
         cipher.encrypt_block(&mut block);
         out.extend_from_slice(&block);
         prev.copy_from_slice(&block);
     }
+    let mut last = fill_last_padded_block(chunks.remainder());
+    for (dst, &p) in last.iter_mut().zip(prev.iter()) {
+        *dst ^= p;
+    }
+    cipher.encrypt_block(&mut last);
+    out.extend_from_slice(&last);
     out
 }
 
@@ -83,13 +133,18 @@ pub fn aes_cbc_decrypt(key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Option<Vec
 
 pub fn aes_ecb_encrypt(key: &[u8; 16], data: &[u8]) -> Vec<u8> {
     let cipher = cipher_for(key);
-    let mut out = Vec::with_capacity(data.len() + 16);
-    for chunk in pkcs7_pad(data).chunks_exact(16) {
+    let full_blocks = data.len() / 16;
+    let mut out = Vec::with_capacity((full_blocks + 1) * 16);
+    let mut chunks = data.chunks_exact(16);
+    for chunk in &mut chunks {
         let mut block = Block::<Aes128>::default();
         block.copy_from_slice(chunk);
         cipher.encrypt_block(&mut block);
         out.extend_from_slice(&block);
     }
+    let mut last = fill_last_padded_block(chunks.remainder());
+    cipher.encrypt_block(&mut last);
+    out.extend_from_slice(&last);
     out
 }
 
@@ -110,9 +165,8 @@ pub fn aes_ecb_decrypt(key: &[u8; 16], data: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn rsa_encrypt(message: &[u8]) -> String {
-    let modulus = BigUint::parse_bytes(RSA_MODULUS.as_bytes(), 16).expect("内置 RSA 模数有效");
-    let exponent = BigUint::parse_bytes(RSA_EXPONENT.as_bytes(), 16).expect("内置 RSA 指数有效");
-    let encrypted = BigUint::from_bytes_be(message).modpow(&exponent, &modulus);
+    let (modulus, exponent) = &*RSA_KEY;
+    let encrypted = BigUint::from_bytes_be(message).modpow(exponent, modulus);
     format!("{:0>256}", encrypted.to_str_radix(16))
 }
 
@@ -129,11 +183,16 @@ pub fn weapi(payload: &str) -> String {
     weapi_with_secret(payload, &random_secret())
 }
 
+pub fn encode_component(value: &str) -> String {
+    utf8_percent_encode(value, FORM_ENCODE_SET).to_string()
+}
+
 pub fn weapi_with_secret(payload: &str, secret: &[u8; 16]) -> String {
     let inner = STANDARD.encode(aes_cbc_encrypt(PRESET_KEY, IV, payload.as_bytes()));
     let outer = aes_cbc_encrypt(secret, IV, inner.as_bytes());
-    let params = urlencoding::encode(&STANDARD.encode(outer)).into_owned();
-    let reversed: Vec<u8> = secret.iter().rev().copied().collect();
+    let params = encode_component(&STANDARD.encode(outer));
+    let mut reversed = *secret;
+    reversed.reverse();
     format!("params={params}&encSecKey={}", rsa_encrypt(&reversed))
 }
 
@@ -148,55 +207,47 @@ pub fn eapi(path: &str, payload: &str) -> String {
     format!("params={}", hex::encode_upper(encrypted))
 }
 
-pub fn cookie_pairs(cookie: &str) -> Vec<(String, String)> {
-    cookie
-        .split(';')
-        .filter_map(|part| {
-            let (key, value) = part.split_once('=')?;
-            let key = key.trim();
-            (!key.is_empty()).then(|| (key.to_owned(), value.trim().to_owned()))
-        })
-        .collect()
+fn ensure_os_pc(cookie: &str) -> String {
+    if parse_cookie_pairs(cookie).iter().any(|(key, _)| key == "os") {
+        merge_cookies(cookie, &[])
+    } else {
+        merge_cookies(cookie, &[("os", "pc")])
+    }
 }
 
-fn merged_pairs(base: &str, extra: &str) -> Vec<(String, String)> {
-    let mut pairs = cookie_pairs(base);
-    for (key, value) in cookie_pairs(extra) {
-        match pairs.iter_mut().find(|(existing, _)| *existing == key) {
-            Some(slot) => slot.1 = value,
-            None => pairs.push((key, value)),
+/// 去重、去空白并补齐桌面端 `os=pc`。
+pub fn normalize_cookie(cookie: &str) -> String {
+    ensure_os_pc(cookie)
+}
+
+pub fn merge_cookie(base: &str, extra: &str) -> String {
+    let extra_pairs = parse_cookie_pairs(extra);
+    let refs: Vec<(&str, &str)> = extra_pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let mut merged = parse_cookie_pairs(base);
+    for &(key, value) in &refs {
+        match merged.iter_mut().find(|(existing, _)| existing == key) {
+            Some(slot) => slot.1 = value.to_owned(),
+            None => merged.push((key.to_owned(), value.to_owned())),
         }
     }
-    pairs
-}
-
-fn join_pairs(mut pairs: Vec<(String, String)>) -> String {
-    if !pairs.iter().any(|(key, _)| key == "os") {
-        pairs.push(("os".to_owned(), "pc".to_owned()));
+    if !merged.iter().any(|(key, _)| key == "os") {
+        merged.push(("os".to_owned(), "pc".to_owned()));
     }
-    pairs
+    merged
         .into_iter()
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>()
         .join("; ")
 }
 
-/// 去重、去空白并补齐桌面端 `os=pc`。
-pub fn normalize_cookie(cookie: &str) -> String {
-    join_pairs(merged_pairs("", cookie))
-}
-
-pub fn merge_cookie(base: &str, extra: &str) -> String {
-    join_pairs(merged_pairs(base, extra))
-}
-
 pub fn cookie_value(cookie: &str, key: &str) -> Option<String> {
-    cookie_pairs(cookie)
+    parse_cookie_pairs(cookie)
         .into_iter()
-        .rev()
         .find(|(name, _)| name == key)
         .map(|(_, value)| value)
-        .filter(|value| !value.is_empty())
 }
 
 pub fn csrf_token(cookie: &str) -> String {
@@ -225,7 +276,8 @@ mod tests {
             .expect("params 字段存在");
         STANDARD
             .decode(
-                urlencoding::decode(params)
+                percent_encoding::percent_decode_str(params)
+                    .decode_utf8()
                     .expect("url 解码")
                     .as_bytes(),
             )

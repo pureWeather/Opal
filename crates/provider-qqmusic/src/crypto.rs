@@ -1,4 +1,7 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use provider_core::util::merge_cookies;
+#[cfg(test)]
+use provider_core::util::parse_cookie_pairs;
 use sha1::{Digest, Sha1};
 
 const PART1_ORDER: [usize; 8] = [23, 14, 6, 36, 16, 40, 7, 19];
@@ -9,25 +12,28 @@ const XOR_KEY: [u8; 20] = [
 
 /// QQ 音乐 `zzc` 签名。
 pub fn sign_payload(payload: &str) -> String {
-    let digest = hex::encode_upper(Sha1::digest(payload.as_bytes()));
-    let bytes = digest.as_bytes();
-    let pick = |order: &[usize]| -> String {
-        order
-            .iter()
-            .filter(|index| **index < 40)
-            .filter_map(|index| bytes.get(*index))
-            .map(|byte| *byte as char)
-            .collect()
+    let raw_digest = Sha1::digest(payload.as_bytes());
+    let hex_char = |index: usize| -> Option<char> {
+        if index >= 40 {
+            return None;
+        }
+        let byte = raw_digest[index / 2];
+        let nib = if index.is_multiple_of(2) {
+            byte >> 4
+        } else {
+            byte & 0x0f
+        };
+        Some(match nib {
+            0..=9 => (b'0' + nib) as char,
+            _ => (b'a' + (nib - 10)) as char,
+        })
     };
-    let part1 = pick(&PART1_ORDER);
-    let part2 = pick(&PART2_ORDER);
+    let part1: String = PART1_ORDER.iter().filter_map(|&i| hex_char(i)).collect();
+    let part2: String = PART2_ORDER.iter().filter_map(|&i| hex_char(i)).collect();
 
-    // 20 字节：40 位 hex 两两成对，与固定 key 逐字节异或
     let mut out = [0u8; 20];
     for i in 0..20 {
-        let high = bytes.get(i * 2).and_then(|b| nibble(*b)).unwrap_or(0);
-        let low = bytes.get(i * 2 + 1).and_then(|b| nibble(*b)).unwrap_or(0);
-        out[i] = ((high << 4) | low) ^ XOR_KEY[i];
+        out[i] = raw_digest[i] ^ XOR_KEY[i];
     }
     let part3: String = STANDARD
         .encode(out)
@@ -36,10 +42,6 @@ pub fn sign_payload(payload: &str) -> String {
         .collect();
 
     format!("zzc{part1}{part3}{part2}").to_lowercase()
-}
-
-fn nibble(byte: u8) -> Option<u8> {
-    (byte as char).to_digit(16).map(|value| value as u8)
 }
 
 /// QQ 登录 `ptqrtoken` 哈希。
@@ -64,27 +66,23 @@ pub fn g_tk(skey: &str) -> u32 {
     hash & 0x7fff_ffff
 }
 
-/// 解析 Cookie 键值对（按出现顺序，同名去重保留首个）。
+/// 合成一条合法 Cookie 头（去重、去掉 CR/LF）。
+pub fn build_cookie(pairs: &[(String, String)]) -> String {
+    let refs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    merge_cookies("", &refs)
+}
+
+/// 清洗外部传入的 Cookie，移除换行避免请求头注入。
+pub fn sanitize_cookie(cookie: &str) -> String {
+    merge_cookies(cookie, &[])
+}
+
+#[cfg(test)]
 pub fn parse_cookies(cookie: &str) -> Vec<(String, String)> {
-    let mut pairs: Vec<(String, String)> = Vec::new();
-    for segment in cookie.split(';') {
-        let segment = segment.trim();
-        if segment.is_empty() {
-            continue;
-        }
-        let Some((name, value)) = segment.split_once('=') else {
-            continue;
-        };
-        let name = name.trim();
-        if name.is_empty() {
-            continue;
-        }
-        if pairs.iter().any(|(existing, _)| existing == name) {
-            continue;
-        }
-        pairs.push((name.to_string(), value.trim().to_string()));
-    }
-    pairs
+    parse_cookie_pairs(cookie)
 }
 
 pub fn cookie_value<'a>(cookie: &'a str, name: &str) -> Option<&'a str> {
@@ -126,34 +124,6 @@ pub fn extract_music_key(cookie: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// 合成一条合法 Cookie 头（去重、去掉 CR/LF）。
-pub fn build_cookie(pairs: &[(String, String)]) -> String {
-    let mut merged: Vec<(String, String)> = Vec::new();
-    for (name, value) in pairs {
-        let name = name.trim();
-        let value = value.trim().replace(['\r', '\n'], "");
-        if name.is_empty() || value.is_empty() {
-            continue;
-        }
-        if let Some(existing) = merged.iter_mut().find(|(key, _)| key == name) {
-            existing.1 = value;
-        } else {
-            merged.push((name.to_string(), value));
-        }
-    }
-    merged
-        .into_iter()
-        .map(|(key, value)| format!("{key}={value}"))
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
-/// 清洗外部传入的 Cookie，移除换行避免请求头注入。
-pub fn sanitize_cookie(cookie: &str) -> String {
-    let pairs = parse_cookies(&cookie.replace(['\r', '\n'], " "));
-    build_cookie(&pairs)
 }
 
 #[cfg(test)]
@@ -218,10 +188,11 @@ mod tests {
 
     #[test]
     fn cookie_parsing_dedupes_and_sanitizes() {
+        // provider_core::util::parse_cookie_pairs keeps the last non-empty value for duplicate keys
         let pairs = parse_cookies("a=1; b=2; a=3");
         assert_eq!(
             pairs,
-            vec![("a".to_string(), "1".to_string()), ("b".to_string(), "2".to_string())]
+            vec![("a".to_string(), "3".to_string()), ("b".to_string(), "2".to_string())]
         );
         let merged = build_cookie(&[
             ("a".to_string(), "1".to_string()),

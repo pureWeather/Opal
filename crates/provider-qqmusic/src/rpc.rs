@@ -1,8 +1,45 @@
-use provider_core::{AudioQuality, ProviderError};
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
+use provider_core::{AudioQuality, ProviderError, util::check_http_status};
 use reqwest::Client;
 use serde_json::{Value, json};
 
 use crate::crypto;
+
+// 与 application/x-www-form-urlencoded 字符集对齐（等同 urlencoding::encode）。
+const FORM_ENCODE_SET: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'!')
+    .add(b'"')
+    .add(b'#')
+    .add(b'$')
+    .add(b'%')
+    .add(b'&')
+    .add(b'\'')
+    .add(b'(')
+    .add(b')')
+    .add(b'*')
+    .add(b'+')
+    .add(b',')
+    .add(b'/')
+    .add(b':')
+    .add(b';')
+    .add(b'<')
+    .add(b'=')
+    .add(b'>')
+    .add(b'?')
+    .add(b'@')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}');
+
+pub(crate) fn encode_component(value: &str) -> String {
+    utf8_percent_encode(value, FORM_ENCODE_SET).to_string()
+}
 
 pub(crate) const DESKTOP_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -56,13 +93,9 @@ pub(crate) async fn post_musics(
         request = request.header("Cookie", cookie);
     }
     let response = request.send().await.map_err(|_| ProviderError::Network)?;
-    match response.status().as_u16() {
-        429 => return Err(ProviderError::RateLimited),
-        status if !(200..300).contains(&status) => return Err(ProviderError::Network),
-        _ => {}
-    }
-    let text = response.text().await.map_err(|_| ProviderError::Network)?;
-    serde_json::from_str(&text).map_err(|_| ProviderError::Parse)
+    check_http_status(response.status().as_u16())?;
+    let bytes = response.bytes().await.map_err(|_| ProviderError::Network)?;
+    serde_json::from_slice(&bytes).map_err(|_| ProviderError::Parse)
 }
 
 /// `req_N` 的 `data` 字段（顺带检查子请求的 `code`）。
@@ -146,7 +179,7 @@ pub(crate) fn extract_query_param(url: &str, key: &str) -> Option<String> {
         if name != key {
             continue;
         }
-        let decoded = urlencoding::decode(value).ok()?;
+        let decoded = percent_decode_str(value).decode_utf8().ok()?;
         let decoded = decoded.trim();
         if !decoded.is_empty() {
             return Some(decoded.to_string());
@@ -156,9 +189,14 @@ pub(crate) fn extract_query_param(url: &str, key: &str) -> Option<String> {
 }
 
 /// 扫码确认后：登录跳转链→`oauth2.0/authorize`→`QQConnectLogin.LoginServer` 换取 Cookie。
-pub(crate) async fn exchange_qq_qr_cookies(authorize_url: &str) -> Result<String, ProviderError> {
+pub(crate) async fn exchange_qq_qr_cookies(
+    client: &Client,
+    authorize_url: &str,
+) -> Result<String, ProviderError> {
     let plain = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|_| ProviderError::Network)?;
 
@@ -206,7 +244,7 @@ pub(crate) async fn exchange_qq_qr_cookies(authorize_url: &str) -> Result<String
     ];
     let payload = fields
         .iter()
-        .map(|(name, value)| format!("{}={}", urlencoding::encode(name), urlencoding::encode(value)))
+        .map(|(name, value)| format!("{}={}", encode_component(name), encode_component(value)))
         .collect::<Vec<_>>()
         .join("&");
     let response = plain
@@ -226,8 +264,7 @@ pub(crate) async fn exchange_qq_qr_cookies(authorize_url: &str) -> Result<String
         .ok_or(ProviderError::Parse)?;
     let code = extract_query_param(location, "code").ok_or(ProviderError::Parse)?;
 
-    // Step 3: 用 code 换 music key
-    let client = Client::new();
+    // Step 3: 用 code 换 music key（复用共享 client）
     let mut body = build_body(
         "0",
         None,
@@ -239,7 +276,7 @@ pub(crate) async fn exchange_qq_qr_cookies(authorize_url: &str) -> Result<String
         )],
     );
     body["comm"]["tmeLoginType"] = json!(2);
-    let response = post_musics(&client, "", &body).await?;
+    let response = post_musics(client, "", &body).await?;
     let data = response_data(&response, "req_0").ok_or(ProviderError::InvalidCookie)?;
     let musickey = data
         .get("musickey")
@@ -263,11 +300,6 @@ pub(crate) async fn exchange_qq_qr_cookies(authorize_url: &str) -> Result<String
     if musicid == "0" {
         return Err(ProviderError::InvalidCookie);
     }
-    let _refresh_token = data
-        .get("refresh_token")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
     let mut cookie_pairs: Vec<(String, String)> = vec![
         ("uin".to_string(), musicid),
         ("qqmusic_key".to_string(), musickey.to_string()),
