@@ -1,21 +1,33 @@
+import { memo, useState, type ReactNode } from 'react';
 import { Music2 } from 'lucide-react';
-import type { ReactNode } from 'react';
 
-export function Cover({
+export const Cover = memo(function Cover({
   url,
   alt = '',
   className = '',
   iconSize = 18,
+  loading = 'lazy',
 }: {
   url: string | null | undefined;
   alt?: string;
   className?: string;
   iconSize?: number;
+  loading?: 'lazy' | 'eager';
 }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showImage = Boolean(url) && failedUrl !== url;
+
   return (
     <div className={`cover ${className}`}>
-      {url ? (
-        <img src={url} alt={alt} draggable={false} loading="lazy" />
+      {showImage ? (
+        <img
+          src={url!}
+          alt={alt}
+          draggable={false}
+          loading={loading}
+          decoding="async"
+          onError={() => setFailedUrl(url ?? null)}
+        />
       ) : (
         <span className="cover-fallback">
           <Music2 size={iconSize} aria-hidden="true" />
@@ -23,9 +35,9 @@ export function Cover({
       )}
     </div>
   );
-}
+});
 
-export function PlatformDot({
+export const PlatformDot = memo(function PlatformDot({
   platform,
   size = 6,
   dim = false,
@@ -42,9 +54,9 @@ export function PlatformDot({
       aria-hidden="true"
     />
   );
-}
+});
 
-export function EmptyState({
+export const EmptyState = memo(function EmptyState({
   text,
   actionLabel,
   onAction,
@@ -66,4 +78,4 @@ export function EmptyState({
       )}
     </div>
   );
-}
+});

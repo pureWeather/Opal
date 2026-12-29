@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Cover } from './Cover';
 import '../styles/motion-controls.css';
 
-export function CrossfadeCover({
+export const CrossfadeCover = memo(function CrossfadeCover({
   url,
   alt = '',
   className = '',
@@ -19,11 +19,15 @@ export function CrossfadeCover({
   const [hasPrev, setHasPrev] = useState(false);
   const lastRef = useRef(url);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastRef.current === url) return;
     const prev = lastRef.current;
     lastRef.current = url;
-    if (reducedMotion) return;
+    if (reducedMotion) {
+      setHasPrev(false);
+      setPrevUrl(undefined);
+      return;
+    }
     setPrevUrl(prev);
     setHasPrev(true);
     const timer = window.setTimeout(() => {
@@ -35,19 +39,20 @@ export function CrossfadeCover({
 
   return (
     <div className={`cf-cover ${className}`} data-reduced-motion={reducedMotion ? 'true' : undefined}>
-      {hasPrev && <Cover url={prevUrl} alt={alt} iconSize={iconSize} className="cf-prev" />}
+      {hasPrev && <Cover url={prevUrl} alt={alt} iconSize={iconSize} loading="eager" className="cf-prev" />}
       <Cover
-        key={hasPrev ? (url ?? '__none') : '__stable'}
+        key={url ?? '__none'}
         url={url}
         alt={alt}
         iconSize={iconSize}
+        loading="eager"
         className={`cf-top${hasPrev ? ' cf-entering' : ''}`}
       />
     </div>
   );
-}
+});
 
-export function BlurSwapText({
+export const BlurSwapText = memo(function BlurSwapText({
   swapKey,
   as: Tag = 'div',
   className = '',
@@ -63,9 +68,9 @@ export function BlurSwapText({
       {children}
     </Tag>
   );
-}
+});
 
-export function MorphToggleIcon({
+export const MorphToggleIcon = memo(function MorphToggleIcon({
   active,
   activeIcon,
   inactiveIcon,
@@ -82,4 +87,4 @@ export function MorphToggleIcon({
       <span className={`morph-layer${!active ? ' on' : ''}`}>{inactiveIcon}</span>
     </span>
   );
-}
+});

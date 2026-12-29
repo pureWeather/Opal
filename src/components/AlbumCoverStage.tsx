@@ -1,5 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { Check, Disc, Disc3, Repeat, Repeat1, Shuffle, Square } from 'lucide-react';
+import { useAnimatedPopover } from '../hooks/useAnimatedPopover';
 import type { CoverStyle, PlaybackMode } from '../state/store';
 import { CrossfadeCover } from './MotionPrimitives';
 import '../styles/motion-controls.css';
@@ -13,7 +22,7 @@ interface StageProps {
   className?: string;
 }
 
-export function AlbumCoverStage({
+export const AlbumCoverStage = memo(function AlbumCoverStage({
   url,
   style,
   playing,
@@ -22,22 +31,49 @@ export function AlbumCoverStage({
   className = '',
 }: StageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+  const tiltRafRef = useRef<number | null>(null);
+  const pointerPosRef = useRef({ x: 0, y: 0 });
   const armGradId = useId();
+
+  useEffect(
+    () => () => {
+      if (tiltRafRef.current !== null) cancelAnimationFrame(tiltRafRef.current);
+    },
+    [],
+  );
+
+  const onPointerEnter = () => {
+    if (reducedMotion || style !== 'square') return;
+    const el = stageRef.current;
+    if (el) rectRef.current = el.getBoundingClientRect();
+  };
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (reducedMotion || style !== 'square') return;
-    const el = stageRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const nx = (e.clientX - r.left) / Math.max(1, r.width) - 0.5;
-    const ny = (e.clientY - r.top) / Math.max(1, r.height) - 0.5;
-    el.style.setProperty('--rx', `${(-ny * 9).toFixed(2)}deg`);
-    el.style.setProperty('--ry', `${(nx * 9).toFixed(2)}deg`);
-    el.style.setProperty('--gx', `${((nx + 0.5) * 100).toFixed(1)}%`);
-    el.style.setProperty('--gy', `${((ny + 0.5) * 100).toFixed(1)}%`);
+    pointerPosRef.current.x = e.clientX;
+    pointerPosRef.current.y = e.clientY;
+    if (tiltRafRef.current !== null) return;
+    tiltRafRef.current = requestAnimationFrame(() => {
+      tiltRafRef.current = null;
+      const el = stageRef.current;
+      if (!el) return;
+      const r = rectRef.current ?? (rectRef.current = el.getBoundingClientRect());
+      const nx = (pointerPosRef.current.x - r.left) / Math.max(1, r.width) - 0.5;
+      const ny = (pointerPosRef.current.y - r.top) / Math.max(1, r.height) - 0.5;
+      el.style.setProperty('--rx', `${(-ny * 9).toFixed(2)}deg`);
+      el.style.setProperty('--ry', `${(nx * 9).toFixed(2)}deg`);
+      el.style.setProperty('--gx', `${((nx + 0.5) * 100).toFixed(1)}%`);
+      el.style.setProperty('--gy', `${((ny + 0.5) * 100).toFixed(1)}%`);
+    });
   };
 
   const onPointerLeave = () => {
+    if (tiltRafRef.current !== null) {
+      cancelAnimationFrame(tiltRafRef.current);
+      tiltRafRef.current = null;
+    }
+    rectRef.current = null;
     const el = stageRef.current;
     if (!el) return;
     el.style.setProperty('--rx', '0deg');
@@ -50,6 +86,7 @@ export function AlbumCoverStage({
     <div
       ref={stageRef}
       className={`cover-stage mode-${style}${playing ? ' playing' : ''}${className ? ` ${className}` : ''}`}
+      onPointerEnter={onPointerEnter}
       onPointerMove={onPointerMove}
       onPointerLeave={onPointerLeave}
     >
@@ -65,7 +102,12 @@ export function AlbumCoverStage({
           <div className="vinyl-platter">
             <div className="vinyl-grooves" aria-hidden="true" />
             <div className="vinyl-art-ring">
-              <CrossfadeCover url={url} className="vinyl-art" iconSize={Math.round(iconSize * 0.72)} reducedMotion={reducedMotion} />
+              <CrossfadeCover
+                url={url}
+                className="vinyl-art"
+                iconSize={Math.round(iconSize * 0.72)}
+                reducedMotion={reducedMotion}
+              />
             </div>
             <span className="vinyl-spindle" aria-hidden="true" />
           </div>
@@ -78,7 +120,14 @@ export function AlbumCoverStage({
                   <stop offset="100%" stopColor="#64748b" />
                 </linearGradient>
               </defs>
-              <circle cx="88" cy="24" r="15" fill="rgba(15, 23, 42, 0.72)" stroke="rgba(255, 255, 255, 0.24)" strokeWidth="1.5" />
+              <circle
+                cx="88"
+                cy="24"
+                r="15"
+                fill="rgba(15, 23, 42, 0.72)"
+                stroke="rgba(255, 255, 255, 0.24)"
+                strokeWidth="1.5"
+              />
               <circle cx="88" cy="24" r="7.5" fill={`url(#${armGradId})`} />
               <path
                 d="M86 30 L74 98 Q72 108 63 116 L46 130"
@@ -115,7 +164,7 @@ export function AlbumCoverStage({
       )}
     </div>
   );
-}
+});
 
 const STYLE_ITEMS: { key: CoverStyle; label: string; Icon: typeof Square }[] = [
   { key: 'square', label: '经典方封', Icon: Square },
@@ -123,18 +172,7 @@ const STYLE_ITEMS: { key: CoverStyle; label: string; Icon: typeof Square }[] = [
   { key: 'disc', label: '旋转光碟', Icon: Disc },
 ];
 
-const POP_OPEN: Keyframe[] = [
-  { opacity: 0, transform: 'translate3d(-50%, 8px, 0) scale(0.92)' },
-  { opacity: 1, transform: 'translate3d(-50%, -2px, 0) scale(1.015)', offset: 0.72 },
-  { opacity: 1, transform: 'translate3d(-50%, 0, 0) scale(1)' },
-];
-
-const POP_CLOSE: Keyframe[] = [
-  { opacity: 1, transform: 'translate3d(-50%, 0, 0) scale(1)' },
-  { opacity: 0, transform: 'translate3d(-50%, 6px, 0) scale(0.94)' },
-];
-
-export function CoverStyleMenu({
+export const CoverStyleMenu = memo(function CoverStyleMenu({
   value,
   reducedMotion,
   onSelect,
@@ -146,59 +184,14 @@ export function CoverStyleMenu({
   buttonClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const animRef = useRef<Animation | null>(null);
-  const openRef = useRef(open);
-  openRef.current = open;
-
-  useLayoutEffect(() => {
-    const el = menuRef.current;
-    if (!el) {
-      if (open) setMounted(true);
-      return;
-    }
-    animRef.current?.cancel();
-    animRef.current = null;
-    if (reducedMotion) {
-      setMounted(open);
-      return;
-    }
-    if (open) {
-      animRef.current = el.animate(POP_OPEN, {
-        duration: 240,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        fill: 'backwards',
-      });
-      return;
-    }
-    const anim = el.animate(POP_CLOSE, {
-      duration: 150,
-      easing: 'cubic-bezier(0.4, 0, 1, 1)',
-      fill: 'forwards',
-    });
-    animRef.current = anim;
-    anim.onfinish = () => {
-      if (!openRef.current) setMounted(false);
-    };
-  }, [open, mounted, reducedMotion]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  const { mounted, panelRef } = useAnimatedPopover<HTMLDivElement>({
+    open,
+    onClose: close,
+    reducedMotion,
+    containerRef: wrapRef,
+  });
 
   const ActiveIcon = value === 'vinyl' ? Disc3 : value === 'disc' ? Disc : Square;
 
@@ -219,7 +212,7 @@ export function CoverStyleMenu({
       </button>
 
       {mounted && (
-        <div ref={menuRef} className="qmenu dark style-menu" role="menu" aria-label="唱片形态">
+        <div ref={panelRef} className="qmenu dark style-menu" role="menu" aria-label="唱片形态">
           {STYLE_ITEMS.map(({ key, label, Icon }) => {
             const selected = key === value;
             return (
@@ -248,12 +241,18 @@ export function CoverStyleMenu({
       )}
     </div>
   );
-}
+});
 
-export function PlaybackModeIcon({ mode, size = 16 }: { mode: PlaybackMode; size?: number }) {
+export const PlaybackModeIcon = memo(function PlaybackModeIcon({
+  mode,
+  size = 16,
+}: {
+  mode: PlaybackMode;
+  size?: number;
+}) {
   return (
     <span key={mode} className="mode-glyph" aria-hidden="true">
       {mode === 'single' ? <Repeat1 size={size} /> : mode === 'shuffle' ? <Shuffle size={size} /> : <Repeat size={size} />}
     </span>
   );
-}
+});
