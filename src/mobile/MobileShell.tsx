@@ -1,5 +1,5 @@
-import { memo, useEffect, type CSSProperties } from 'react';
-import { Home, Pause, Play, Search, SkipForward, User } from 'lucide-react';
+import { memo, useEffect, useMemo, type CSSProperties } from 'react';
+import { Pause, Play, SkipForward } from 'lucide-react';
 import {
   playbackClock,
   useNav,
@@ -11,18 +11,23 @@ import {
   useUIActions,
   type PageKind,
 } from '../state/store';
+import { usePalette } from '../hooks/usePalette';
 import { PageView } from '../pages/PageView';
-import { Cover } from './Cover';
+import { Cover } from '../components/Cover';
+import { MorphToggleIcon } from '../components/MotionPrimitives';
+import { ChartsTabIcon, HomeTabIcon, MyTabIcon } from './components/TabIcons';
 import { artistNames } from '../utils/format';
 import * as api from '../services/tauri';
-import '../styles/mobile.css';
+import './styles/mobile.css';
 
-type IconComponent = typeof Home;
+type TabIconComponent = typeof HomeTabIcon;
 
-const NAV: { kind: PageKind; label: string; Icon: IconComponent }[] = [
-  { kind: 'home', label: '首页', Icon: Home },
-  { kind: 'search', label: '搜索', Icon: Search },
-  { kind: 'my', label: '我的', Icon: User },
+const SHELL_FALLBACK = ['#e11d48', '#fb923c', '#94a3b8', '#eef1f5'];
+
+const PRIMARY_TABS: { kind: PageKind; label: string; Icon: TabIconComponent }[] = [
+  { kind: 'home', label: '首页', Icon: HomeTabIcon },
+  { kind: 'charts', label: '榜单', Icon: ChartsTabIcon },
+  { kind: 'my', label: '我的', Icon: MyTabIcon },
 ];
 
 function progressFillStyle(ratio: number): CSSProperties {
@@ -63,17 +68,22 @@ const MiniPlayer = memo(function MiniPlayer() {
   const cover = resolved.coverUrl ?? currentTrack.coverUrl;
 
   return (
-    <div className="m-mini glass" data-player-capsule>
+    <div
+      className="m-mini m-lg"
+      data-player-capsule
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest('.m-mini-ctrls')) return;
+        const cap = e.currentTarget;
+        const cov = cap.querySelector<HTMLElement>('[data-player-cover]');
+        openImmersiveFrom(cap, cov);
+      }}
+    >
       <button
         type="button"
         className="m-mini-main min0"
-        onClick={(e) => {
-          const cap = e.currentTarget.closest<HTMLElement>('[data-player-capsule]');
-          const cov = e.currentTarget.querySelector<HTMLElement>('[data-player-cover]');
-          openImmersiveFrom(cap, cov);
-        }}
+        aria-label={`展开播放页：${currentTrack.title}`}
       >
-        <div data-player-cover>
+        <div className="m-mini-cover-holder" data-player-cover>
           <Cover url={cover} className="m-mini-cover" iconSize={16} loading="eager" />
         </div>
         <div className="m-mini-info min0">
@@ -81,21 +91,21 @@ const MiniPlayer = memo(function MiniPlayer() {
           <span className="m-mini-artist ellipsis">{artistNames(resolved)}</span>
         </div>
       </button>
-      <div className="m-mini-ctrls">
+      <div className="m-mini-ctrls" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           className="m-mini-btn"
           aria-label={isPlaying ? '暂停' : '播放'}
           onClick={togglePlay}
         >
-          {isPlaying ? (
-            <Pause size={16} fill="currentColor" />
-          ) : (
-            <Play size={16} fill="currentColor" className="m-mini-play-glyph" />
-          )}
+          <MorphToggleIcon
+            active={isPlaying}
+            activeIcon={<Pause size={18} fill="currentColor" />}
+            inactiveIcon={<Play size={18} fill="currentColor" className="m-mini-play-glyph" />}
+          />
         </button>
         <button type="button" className="m-mini-btn" aria-label="下一首" onClick={next}>
-          <SkipForward size={16} fill="currentColor" />
+          <SkipForward size={18} fill="currentColor" />
         </button>
       </div>
       <MobileMiniProgress active={!immersive} />
@@ -103,37 +113,56 @@ const MiniPlayer = memo(function MiniPlayer() {
   );
 });
 
+const MobileAmbientGlow = memo(function MobileAmbientGlow() {
+  const { currentTrack, payload } = usePlaybackState();
+  const activeCover = payload?.resolvedTrack?.coverUrl ?? currentTrack?.coverUrl ?? null;
+  const ambient = usePalette(activeCover, SHELL_FALLBACK);
+  const style = useMemo(
+    () => ({ '--m-amb-a': ambient[0], '--m-amb-b': ambient[1] }) as CSSProperties,
+    [ambient],
+  );
+  return <div className="m-shell-ambient" style={style} aria-hidden="true" />;
+});
+
 export function MobileShell() {
   const { page } = useNav();
   const { immersive } = useOverlay();
   const { navigate } = useUIActions();
 
-  const pageKey = `${page.kind}:${page.rawId ?? ''}`;
+  const pageKey = `${page.kind}:${page.platform ?? ''}:${page.rawId ?? ''}`;
   const activeIdx =
-    page.kind === 'home' || page.kind === 'charts'
+    page.kind === 'home' || page.kind === 'daily' || page.kind === 'search'
       ? 0
-      : page.kind === 'search'
+      : page.kind === 'charts'
         ? 1
-        : page.kind === 'my' || page.kind === 'recent' || page.kind === 'cache'
+        : page.kind === 'my' || page.kind === 'playlists' || page.kind === 'recent' || page.kind === 'cache'
           ? 2
           : -1;
 
   useEffect(() => {
     void api.nativeSetStatusBarStyle(immersive);
-    return () => {
-      void api.nativeSetStatusBarStyle(false);
-    };
   }, [immersive]);
+
+  useEffect(
+    () => () => {
+      void api.nativeSetStatusBarStyle(false);
+    },
+    [],
+  );
 
   return (
     <div className="m-shell">
+      <MobileAmbientGlow />
+      <div className="m-status-veil" aria-hidden="true" />
+
       <main className="m-scroll scroll" key={pageKey}>
         <PageView />
       </main>
 
       <div className="m-dock-stack">
         <MiniPlayer />
-        <nav className="m-tabbar" aria-label="主导航">
+
+        <nav className="m-tabbar m-lg" aria-label="主导航">
           <span
             className="m-tab-thumb"
             aria-hidden="true"
@@ -142,7 +171,7 @@ export function MobileShell() {
               transform: `translate3d(${Math.max(0, activeIdx) * 100}%, 0, 0)`,
             }}
           />
-          {NAV.map(({ kind, label, Icon }, idx) => {
+          {PRIMARY_TABS.map(({ kind, label, Icon }, idx) => {
             const active = activeIdx === idx;
             return (
               <button
@@ -152,7 +181,7 @@ export function MobileShell() {
                 aria-current={active ? 'page' : undefined}
                 onClick={() => navigate({ kind })}
               >
-                <Icon size={18} strokeWidth={active ? 2.2 : 1.8} />
+                <Icon size={21} active={active} />
                 <span className="m-tab-label">{label}</span>
               </button>
             );
@@ -162,3 +191,5 @@ export function MobileShell() {
     </div>
   );
 }
+
+export default MobileShell;

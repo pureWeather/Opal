@@ -4,6 +4,8 @@ import { usePalette } from '../hooks/usePalette';
 import { Sidebar } from '../components/Sidebar';
 import { PlayerCapsule } from '../components/PlayerCapsule';
 import { PageView } from './PageView';
+import '../styles/shared-pages.css';
+import '../styles/desktop.css';
 
 const QueueDrawer = lazy(() =>
   import('../components/QueueDrawer').then((m) => ({ default: m.QueueDrawer })),

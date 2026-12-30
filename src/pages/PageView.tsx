@@ -10,7 +10,6 @@ import {
 } from '../components/Skeletons';
 
 const HomePage = lazy(() => import('./HomePage'));
-const MobileHome = lazy(() => import('./MobileHome'));
 const MyPage = lazy(() => import('./MyPage'));
 const SearchPage = lazy(() => import('./SearchPage'));
 const ChartsPage = lazy(() => import('./ChartsPage'));
@@ -20,7 +19,17 @@ const CachePage = lazy(() => import('./CachePage'));
 const DailyPage = lazy(() => import('./DailyPage'));
 const PlaylistPage = lazy(() => import('./PlaylistPage'));
 
+const MobileHome = lazy(() => import('../mobile/pages/MobileHome'));
+const MobileCharts = lazy(() => import('../mobile/pages/MobileCharts'));
+const MobileMy = lazy(() => import('../mobile/pages/MobileMy'));
+const MobileSearch = lazy(() => import('../mobile/pages/MobileSearch'));
+const MobileDaily = lazy(() => import('../mobile/pages/MobileDaily'));
+const MobilePlaylist = lazy(() => import('../mobile/pages/MobilePlaylist'));
+const MobileRecent = lazy(() => import('../mobile/pages/MobileRecent'));
+const MobileCache = lazy(() => import('../mobile/pages/MobileCache'));
+
 function PageFallback({ kind, isMobile }: { kind: PageKind; isMobile: boolean }) {
+  const wrapClass = isMobile ? 'm-page' : 'page';
   switch (kind) {
     case 'home':
       return isMobile ? (
@@ -35,13 +44,13 @@ function PageFallback({ kind, isMobile }: { kind: PageKind; isMobile: boolean })
     case 'charts':
     case 'playlists':
       return (
-        <div className="page">
+        <div className={wrapClass}>
           <PlaylistGridSkeleton count={8} />
         </div>
       );
     case 'playlist':
       return (
-        <div className="page">
+        <div className={wrapClass}>
           <PlaylistSkeleton />
         </div>
       );
@@ -49,12 +58,12 @@ function PageFallback({ kind, isMobile }: { kind: PageKind; isMobile: boolean })
     case 'recent':
     case 'search':
       return (
-        <div className="page">
+        <div className={wrapClass}>
           <TrackListSkeleton count={6} />
         </div>
       );
     default:
-      return <div className={isMobile ? 'm-page' : 'page'} />;
+      return <div className={wrapClass} />;
   }
 }
 
@@ -68,30 +77,34 @@ export function PageView() {
       content = isMobile ? <MobileHome /> : <HomePage />;
       break;
     case 'my':
-      content = <MyPage />;
+      content = isMobile ? <MobileMy /> : <MyPage />;
       break;
     case 'search':
-      content = <SearchPage />;
+      content = isMobile ? <MobileSearch /> : <SearchPage />;
       break;
     case 'charts':
-      content = <ChartsPage />;
+      content = isMobile ? <MobileCharts /> : <ChartsPage />;
       break;
     case 'playlists':
-      content = <MyPlaylistsPage />;
+      content = isMobile ? <MobileMy /> : <MyPlaylistsPage />;
       break;
     case 'recent':
-      content = <RecentPage />;
+      content = isMobile ? <MobileRecent /> : <RecentPage />;
       break;
     case 'cache':
-      content = <CachePage />;
+      content = isMobile ? <MobileCache /> : <CachePage />;
       break;
     case 'daily':
-      content = <DailyPage />;
+      content = isMobile ? <MobileDaily /> : <DailyPage />;
       break;
     case 'playlist':
       content =
         page.platform && page.rawId ? (
-          <PlaylistPage platform={page.platform} rawId={page.rawId} />
+          isMobile ? (
+            <MobilePlaylist platform={page.platform} rawId={page.rawId} />
+          ) : (
+            <PlaylistPage platform={page.platform} rawId={page.rawId} />
+          )
         ) : isMobile ? (
           <MobileHome />
         ) : (
@@ -100,5 +113,7 @@ export function PageView() {
       break;
   }
 
-  return <Suspense fallback={<PageFallback kind={page.kind} isMobile={isMobile} />}>{content}</Suspense>;
+  return (
+    <Suspense fallback={<PageFallback kind={page.kind} isMobile={isMobile} />}>{content}</Suspense>
+  );
 }

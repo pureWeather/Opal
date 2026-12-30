@@ -14,15 +14,14 @@ const DesktopShell = lazy(() => {
   return import('./pages/DesktopShell');
 });
 const MobileShell = lazy(() => {
-  void import('./pages/MobileHome');
-  return import('./components/MobileShell').then((m) => ({ default: m.MobileShell }));
+  void import('./mobile/pages/MobileHome');
+  return import('./mobile/MobileShell');
 });
 const ImmersivePlayer = lazy(() =>
   import('./components/ImmersivePlayer').then((m) => ({ default: m.ImmersivePlayer })),
 );
-const MobileImmersive = lazy(() =>
-  import('./components/MobileImmersive').then((m) => ({ default: m.MobileImmersive })),
-);
+const MobileImmersive = lazy(() => import('./mobile/components/MobileImmersive'));
+const MobileTrackSheet = lazy(() => import('./mobile/components/MobileTrackSheet'));
 const CommentsDrawer = lazy(() =>
   import('./components/CommentsDrawer').then((m) => ({ default: m.CommentsDrawer })),
 );
@@ -96,6 +95,7 @@ function ImmersiveLayer({ isMobile }: { isMobile: boolean }) {
 
 function OverlayLayers() {
   const { dialog, commentsTrack, trackMenu } = useOverlay();
+  const isMobile = useIsMobile();
 
   return (
     <>
@@ -105,8 +105,9 @@ function OverlayLayers() {
         {dialog === 'settings' && <SettingsDialog />}
         {dialog === 'update' && <UpdateDialog />}
         {commentsTrack && <CommentsDrawer />}
+        {trackMenu && isMobile && <MobileTrackSheet />}
       </Suspense>
-      {trackMenu && <TrackContextMenu />}
+      {trackMenu && !isMobile && <TrackContextMenu />}
     </>
   );
 }
@@ -124,9 +125,15 @@ function ShellSwitch() {
 
 function AppRoot({ children }: { children: ReactNode }) {
   const { reducedMotion } = useSettings();
+  const isMobile = useIsMobile();
+  const shell = isMobile ? 'mobile' : 'desktop';
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.shell = shell;
+  }, [shell]);
 
   return (
-    <div className="app-root" data-reduced-motion={reducedMotion}>
+    <div className="app-root" data-shell={shell} data-reduced-motion={reducedMotion}>
       {children}
     </div>
   );
