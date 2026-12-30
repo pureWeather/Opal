@@ -47,5 +47,28 @@ export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, () => false);
 }
 
-export const useIsMobile = () => useMediaQuery('(max-width: 767.98px)');
+function detectMobileOverride(): boolean | null {
+  if (typeof window === 'undefined') return null;
+  const param = new URLSearchParams(window.location.search).get('mobile');
+  if (param === '1' || param === 'true') return true;
+  if (param === '0' || param === 'false') return false;
+  return null;
+}
+
+function isAndroidHandset(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  return /Android/i.test(ua) && /Mobile/i.test(ua);
+}
+
+const MOBILE_OVERRIDE = detectMobileOverride();
+const ANDROID_HANDSET = isAndroidHandset();
+
+export function useIsMobile(): boolean {
+  const narrow = useMediaQuery('(max-width: 767.98px)');
+  if (MOBILE_OVERRIDE !== null) return MOBILE_OVERRIDE;
+  if (ANDROID_HANDSET) return true;
+  return narrow;
+}
+
 export const usePrefersReducedMotion = () => useMediaQuery('(prefers-reduced-motion: reduce)');

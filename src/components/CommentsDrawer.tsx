@@ -67,7 +67,8 @@ function CommentsDrawerContent({ track }: { track: Track }) {
   const { dragging, handlers: handleDragHandlers } = useSheetDragDismiss({
     targetRef: drawerRef,
     onDismiss: closeComments,
-    canStart: () => window.innerWidth < 768,
+    canStart: () =>
+      document.documentElement.dataset.shell === 'mobile' || window.innerWidth < 768,
     activationThreshold: 0,
     distanceThreshold: 72,
     snapBackMs: 260,

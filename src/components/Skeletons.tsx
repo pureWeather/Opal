@@ -54,7 +54,21 @@ export const MobileHomeSkeleton = memo(function MobileHomeSkeleton() {
   return (
     <div className="skel-stage" aria-busy="true" aria-label="加载首页内容">
       <div className="skel skel-m-hero" />
-      <div className="skel skel-m-chart" />
+
+      <section className="m-section">
+        <div className="skel skel-line skel-h2" />
+        <div className="skel-m-songs">
+          {Array.from({ length: 3 }, (_, i) => (
+            <div key={i} className="skel-m-song">
+              <div className="skel skel-m-song-cover" />
+              <div className="skel-listen-text">
+                <div className="skel skel-line w68" />
+                <div className="skel skel-line sm w44" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <section className="m-section">
         <div className="skel skel-line skel-h2" />
@@ -63,19 +77,6 @@ export const MobileHomeSkeleton = memo(function MobileHomeSkeleton() {
             <div key={i} className="skel-pl-card">
               <div className="skel skel-pl-cover" />
               <div className="skel skel-line w84" />
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="m-section">
-        <div className="skel skel-line skel-h2" />
-        <div className="m-listen-row">
-          {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="m-listen-card">
-              <div className="skel m-listen-cover" />
-              <div className="skel skel-line w80" />
-              <div className="skel skel-line sm w52" />
             </div>
           ))}
         </div>

@@ -188,8 +188,7 @@ body::-webkit-scrollbar {
 
 .cover img,
 .hero-bg-img,
-.daily-hero-bg-img,
-.m-hero-bg-img {
+.daily-hero-bg-img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -224,7 +223,6 @@ body::-webkit-scrollbar {
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
 }
 
 .glass {
@@ -318,6 +316,57 @@ body::-webkit-scrollbar {
   }
 }
 
+/* 共享分段控制器（弹窗与桌面复用） */
+.seg {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--seg-count, 3), minmax(0, 1fr));
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.055);
+}
+
+.seg-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--seg-count, 3));
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1), 0 0 0 0.5px rgba(15, 23, 42, 0.04);
+  transform: translate3d(calc(var(--seg-idx, 0) * 100%), 0, 0);
+  transition: transform 0.38s var(--ease-spring);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.seg-btn {
+  position: relative;
+  z-index: 1;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+  transition: color 0.2s var(--ease), transform 0.15s var(--ease);
+}
+
+.seg-btn:hover {
+  color: var(--text);
+}
+
+.seg-btn:active {
+  transform: scale(0.95);
+}
+
+.seg-btn.on {
+  color: var(--text);
+  font-weight: 620;
+}
+
 /* 喜欢 */
 .liked {
   color: var(--like-b);
@@ -350,10 +399,9 @@ body::-webkit-scrollbar {
   letter-spacing: 0;
 }
 
-/* 共享封面流光 Hero 基底（首页 / 每日推荐 / 移动首页复用） */
+/* 共享封面流光 Hero 基底（桌面首页 / 每日推荐复用） */
 .hero,
-.daily-hero,
-.m-hero {
+.daily-hero {
   position: relative;
   display: flex;
   align-items: center;
@@ -363,8 +411,7 @@ body::-webkit-scrollbar {
 }
 
 .hero-bg,
-.daily-hero-bg,
-.m-hero-bg {
+.daily-hero-bg {
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -375,15 +422,13 @@ body::-webkit-scrollbar {
 }
 
 .hero-covers,
-.daily-covers,
-.m-hero-covers {
+.daily-covers {
   position: absolute;
   inset: 0;
 }
 
 .hero-play,
-.daily-play,
-.m-hero-play {
+.daily-play {
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
@@ -392,13 +437,11 @@ body::-webkit-scrollbar {
   font-weight: 640;
 }
 
-.hero.is-clickable,
-.m-hero.is-clickable {
+.hero.is-clickable {
   cursor: pointer;
 }
 
-.hero-arrow,
-.m-hero-arrow {
+.hero-arrow {
   flex: none;
   opacity: 0.72;
   transition: transform 0.26s var(--ease-spring), opacity 0.2s var(--ease);

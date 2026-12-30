@@ -37,48 +37,92 @@ export function useAnimatedPopover<T extends HTMLElement = HTMLDivElement>({
   containerRef,
 }: AnimatedPopoverOptions) {
   const [mounted, setMounted] = useState(open);
+  if (open && !mounted) {
+    setMounted(true);
+  }
+
   const panelRef = useRef<T>(null);
   const animRef = useRef<Animation | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const prevOpenRef = useRef(false);
+  const genRef = useRef(0);
   const openRef = useRef(open);
   openRef.current = open;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  useLayoutEffect(() => {
-    const el = panelRef.current;
-    if (!el) {
-      if (open) setMounted(true);
-      return;
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
     }
+  };
+
+  useLayoutEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+
+    clearCloseTimer();
+    const gen = ++genRef.current;
     animRef.current?.cancel();
     animRef.current = null;
 
-    if (reducedMotion) {
-      setMounted(open);
-      return;
-    }
+    const el = panelRef.current;
 
-    if (open) {
-      animRef.current = el.animate(openKeyframes, {
-        duration: openDuration,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        fill: 'backwards',
+    if (!open) {
+      if (!wasOpen || !el || reducedMotion) {
+        setMounted(false);
+        return;
+      }
+
+      el.style.pointerEvents = 'none';
+
+      const anim = el.animate(closeKeyframes, {
+        duration: closeDuration,
+        easing: 'cubic-bezier(0.4, 0, 1, 1)',
+        fill: 'forwards',
       });
+      animRef.current = anim;
+
+      const finishClose = () => {
+        if (gen !== genRef.current) return;
+        clearCloseTimer();
+        animRef.current?.cancel();
+        animRef.current = null;
+        if (!openRef.current) setMounted(false);
+      };
+
+      closeTimerRef.current = window.setTimeout(finishClose, closeDuration + 80);
+      void anim.finished.then(finishClose, finishClose);
       return;
     }
 
-    const anim = el.animate(closeKeyframes, {
-      duration: closeDuration,
-      easing: 'cubic-bezier(0.4, 0, 1, 1)',
-      fill: 'forwards',
+    if (!el) return;
+    el.style.pointerEvents = '';
+    if (reducedMotion) return;
+
+    const anim = el.animate(openKeyframes, {
+      duration: openDuration,
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      fill: 'backwards',
     });
     animRef.current = anim;
-    anim.onfinish = () => {
-      if (!openRef.current) setMounted(false);
-    };
-  }, [open, mounted, reducedMotion, openKeyframes, closeKeyframes, openDuration, closeDuration]);
+    void anim.finished.then(
+      () => {
+        if (gen === genRef.current) animRef.current = null;
+      },
+      () => {},
+    );
+  }, [open, reducedMotion, openKeyframes, closeKeyframes, openDuration, closeDuration]);
 
-  useEffect(() => () => animRef.current?.cancel(), []);
+  useEffect(
+    () => () => {
+      clearCloseTimer();
+      animRef.current?.cancel();
+      animRef.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!open) return;
